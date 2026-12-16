@@ -84,6 +84,9 @@ jobs:
       # Espressif's Rust fork: there is no 1.93.1 build, 1.93.0.0 is the nearest.
       - if: matrix.rust == 'esp32s3'
         uses: esp-rs/xtensa-toolchain@v1.6
+        env:
+          # espup lists releases through the GitHub API; unauthenticated runners hit its rate limit.
+          GITHUB_TOKEN: ${{ github.token }}
         with:
           default: false
           buildtargets: esp32s3
