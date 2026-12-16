@@ -1,6 +1,10 @@
 # Meshkeep firmware (fork of MeshCore)
 
-This is the Meshkeep fork of [MeshCore](https://github.com/meshcore-dev/MeshCore), a lightweight, portable C++ library for multi-hop packet routing over LoRa and other packet radios. Meshkeep adds guaranteed delivery to MeshCore private channels for event organisers. The design is in [meshkeep-spec](https://github.com/meshkeep/meshkeep-spec).
+Meshkeep adds guaranteed delivery to MeshCore private channels for event organisers. Guides for organisers and members: https://meshkeep.github.io/guides/. Design: https://github.com/meshkeep/meshkeep-spec.
+
+This is the Meshkeep fork of [MeshCore](https://github.com/meshcore-dev/MeshCore), a lightweight, portable C++ library for multi-hop packet routing over LoRa and other packet radios.
+
+This repo will carry the Meshkeep companion and depot firmware. It is in progress: no Meshkeep firmware build is released yet, so use stock MeshCore firmware for now.
 
 The fork tracks meshcore-dev releases. The `upstream` branch mirrors meshcore-dev `main`; `main` carries the Meshkeep changes. All Meshkeep code lives in the [`meshkeep/`](./meshkeep/) directory, so upstream files stay as close to upstream as possible.
 
