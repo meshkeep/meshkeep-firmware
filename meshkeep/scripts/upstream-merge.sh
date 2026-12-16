@@ -2,6 +2,7 @@
 # Merge a meshcore-dev release tag (or any upstream ref) into a branch off main.
 # Usage: meshkeep/scripts/upstream-merge.sh <tag> [--no-push]
 # Env:   UPSTREAM_URL (default https://github.com/meshcore-dev/MeshCore), BASE_REF (default origin/main; only change for dry runs)
+# The branch upstream-merge/<tag> is created in the current checkout; the script refuses to run if it already exists (delete it first).
 # Exit:  0 merged cleanly (or nothing to merge), 1 conflicts (merge left in progress), 2 usage or setup error.
 set -euo pipefail
 
@@ -41,17 +42,25 @@ if ! target=$(git rev-parse --verify --quiet "$tag^{commit}"); then
 fi
 short=$(git rev-parse --short "$target")
 
-if [ "$push" = 1 ]; then
-  # Keep the upstream mirror branch at meshcore-dev main (fast-forward only).
-  git push origin "refs/remotes/$REMOTE/main:refs/heads/upstream"
-fi
-
 if git merge-base --is-ancestor "$target" "$BASE_REF"; then
   echo "$tag ($short) is already in $BASE_REF; nothing to merge"
   exit 0
 fi
 
 branch="upstream-merge/$tag"
+if git show-ref --verify --quiet "refs/heads/$branch"; then
+  echo "error: branch $branch already exists; delete it first (git branch -D $branch)" >&2
+  exit 2
+fi
+
+if [ "$push" = 1 ]; then
+  # Keep the upstream mirror branch at meshcore-dev main (fast-forward only).
+  if ! git push origin "refs/remotes/$REMOTE/main:refs/heads/upstream"; then
+    echo "error: could not fast-forward origin/upstream to $REMOTE/main; upstream may have rewritten main, check by hand" >&2
+    exit 2
+  fi
+fi
+
 git checkout -B "$branch" "$BASE_REF" --quiet
 echo "merging $tag ($short) into $branch"
 
