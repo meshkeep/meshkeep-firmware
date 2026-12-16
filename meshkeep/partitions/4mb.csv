@@ -1,0 +1,7 @@
+# Meshkeep table for 4 MB ESP32-S3 boards (web-interface.md, size and storage):
+# one app slot, no OTA.
+# Name,     Type, SubType,  Offset,   Size
+nvs,        data, nvs,      0x9000,   0x5000
+app,        app,  factory,  0x10000,  0x2F0000
+spiffs,     data, spiffs,   0x300000, 0xF0000
+coredump,   data, coredump, 0x3F0000, 0x10000

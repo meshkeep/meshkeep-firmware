@@ -1,0 +1,138 @@
+// Runs the core probe once, after upstream's setup(). The Meshkeep envs link
+// with -Wl,--wrap=setup, so the framework's call to setup() lands here and no
+// upstream file changes. Single-threaded: everything runs in the loop task.
+#include <Arduino.h>
+#include <stdlib.h>
+
+#include "probe.h"
+
+#if defined(ESP32)
+#include <esp_heap_caps.h>
+#include <esp_system.h>
+#elif defined(NRF52_PLATFORM)
+#include <nrf.h>
+#include <nrf_sdm.h>
+#include <nrf_soc.h>
+#include <unistd.h>
+#else
+#error "Meshkeep core: no platform glue for this board"
+#endif
+
+// Bytes left for MeshCore, BLE and WiFi when the budget is set. Provisional:
+// the bench measurement settles it (core interface, open parameters).
+#ifndef MESHKEEP_PROBE_DEPOT
+#define MESHKEEP_PROBE_DEPOT 0
+#endif
+
+#if defined(ESP32)
+static const size_t HEAP_RESERVE = 64 * 1024;
+#else
+static const size_t HEAP_RESERVE = 16 * 1024;
+#endif
+
+extern "C" void __real_setup(void);
+
+static void on_random(void *, uint8_t *p, size_t n) {
+#if defined(ESP32)
+  esp_fill_random(p, n);
+#else
+  uint8_t sd = 0;
+  sd_softdevice_is_enabled(&sd);
+  if (sd) {
+    while (n > 0) {
+      uint8_t avail = 0;
+      sd_rand_application_bytes_available_get(&avail);
+      if (avail == 0) continue;
+      uint8_t k = avail < n ? avail : (uint8_t)n;
+      if (sd_rand_application_vector_get(p, k) == NRF_SUCCESS) {
+        p += k;
+        n -= k;
+      }
+    }
+    return;
+  }
+  NRF_RNG->CONFIG = RNG_CONFIG_DERCEN_Msk;
+  NRF_RNG->TASKS_START = 1;
+  while (n > 0) {
+    NRF_RNG->EVENTS_VALRDY = 0;
+    while (NRF_RNG->EVENTS_VALRDY == 0) {
+    }
+    *p++ = (uint8_t)NRF_RNG->VALUE;
+    n--;
+  }
+  NRF_RNG->TASKS_STOP = 1;
+#endif
+}
+
+// malloc gives 8-byte alignment on both platforms. A larger alignment is
+// over-allocated, with the block's start stored just below the result.
+static void *on_alloc(void *, size_t size, size_t align) {
+  if (align <= 8) return malloc(size);
+  uint8_t *raw = (uint8_t *)malloc(size + align + sizeof(void *));
+  if (raw == NULL) return NULL;
+  uintptr_t p = ((uintptr_t)raw + sizeof(void *) + align - 1) & ~(uintptr_t)(align - 1);
+  ((void **)p)[-1] = raw;
+  return (void *)p;
+}
+
+static void on_free(void *, void *p, size_t, size_t align) {
+  if (align <= 8) {
+    free(p);
+  } else if (p != NULL) {
+    free(((void **)p)[-1]);
+  }
+}
+
+static void on_log(void *, uint8_t level, const char *msg, size_t len) {
+  Serial.printf("meshkeep %u: %.*s\r\n", (unsigned)level, (int)len, msg);
+}
+
+static void on_panic(void *, const char *msg, size_t len) {
+  Serial.printf("meshkeep panic: %.*s\r\n", (int)len, msg);
+  Serial.flush();
+#if defined(ESP32)
+  esp_restart();
+#else
+  NVIC_SystemReset();
+#endif
+  for (;;) {
+  }
+}
+
+static void print_line(const char *line) {
+  Serial.printf("%s\r\n", line);
+}
+
+// The largest block the heap can give now.
+static size_t free_heap(void) {
+#if defined(ESP32)
+  return heap_caps_get_largest_free_block(MALLOC_CAP_8BIT);
+#else
+  // newlib grows the heap with sbrk up to __HeapLimit; the tail is one block.
+  extern char __HeapLimit;
+  char *top = (char *)sbrk(0);
+  return top < &__HeapLimit ? (size_t)(&__HeapLimit - top) : 0;
+#endif
+}
+
+extern "C" void __wrap_setup(void) {
+  __real_setup();
+
+  size_t avail = free_heap();
+  Serial.printf("meshkeep: largest free heap block %u\r\n", (unsigned)avail);
+  if (avail <= HEAP_RESERVE) {
+    Serial.printf("meshkeep: heap below the %u byte reserve, core not started\r\n",
+                  (unsigned)HEAP_RESERVE);
+    return;
+  }
+  mk_platform p;
+  memset(&p, 0, sizeof p);
+  p.size = sizeof p;
+  p.random = on_random;
+  p.alloc = on_alloc;
+  p.free = on_free;
+  p.log = on_log;
+  p.panic = on_panic;
+  p.heap_budget = avail - HEAP_RESERVE;
+  mk_probe_run(&p, MESHKEEP_PROBE_DEPOT, (uint64_t)millis(), print_line);
+}
