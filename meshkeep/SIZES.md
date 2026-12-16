@@ -1,0 +1,35 @@
+# Sizes
+
+What the Meshkeep core adds to each board's image, from the `core` job of the `meshkeep` workflow (meshkeep-spec#69). Each row builds an upstream env and the same env with the core linked (`mk_` env in `meshkeep/platformio.ini`), and compares PlatformIO's size check. The workflow's `sizes` job prints the current table; the figures below are from run 49885537368 on meshkeep-core 3491db6 (ABI 0.2, `meshkeep-ffi` without RaptorQ), Rust 1.93.1 for nRF52 and Espressif's 1.93.0.0 for ESP32-S3.
+
+- Flash is the app region: the app partition on ESP32 (1.25 MB upstream `default.csv`, 2.94 MB Meshkeep `meshkeep/partitions/4mb.csv` on the T3-S3, 3.19 MB on the 8 MB Heltec V3), the application area on nRF52.
+- RAM is static `.data` and `.bss` only. The core's node lives on the heap within `heap_budget`: on a 64-bit host the probe's member holds 1.6 KB and its depot 5.1 KB (peak). On-target heap figures need a bench run of the probe, which prints them on serial.
+- "Added" includes the boot probe: about 1 KB of its 3.1 KB static RAM is the probe's record buffer.
+
+| Env | Base | Flash base KB | Flash added KB | Flash free after KB (of KB) | RAM base KB | RAM added KB | RAM free after KB (of KB) |
+|---|---|---|---|---|---|---|---|
+| mk_RAK_4631_companion_radio_ble | RAK_4631_companion_radio_ble | 499.6 | 164.8 | 31.7 (696.0) | 146.7 | 3.1 | 80.2 (230.0) |
+| mk_RAK_4631_repeater | RAK_4631_repeater | 466.4 | 164.7 | 164.9 (796.0) | 37.1 | 3.1 | 189.9 (230.0) |
+| mk_t1000e_companion_radio_ble | t1000e_companion_radio_ble | 330.9 | 161.6 | 199.4 (692.0) | 142.4 | 3.1 | 84.5 (230.0) |
+| mk_t1000e_repeater | t1000e_repeater | 302.9 | 161.6 | 327.4 (792.0) | 32.6 | 3.1 | 194.3 (230.0) |
+| mk_Heltec_v3_companion_radio_ble | Heltec_v3_companion_radio_ble | 1640.3 | 195.4 | 1428.3 (3264.0) | 190.5 | 3.1 | 126.4 (320.0) |
+| mk_Heltec_v3_companion_radio_wifi | Heltec_v3_companion_radio_wifi | 1089.6 | 196.3 | 1978.1 (3264.0) | 168.6 | 3.1 | 148.3 (320.0) |
+| mk_Heltec_v3_repeater | Heltec_v3_repeater | 1159.4 | 196.3 | 1908.3 (3264.0) | 61.6 | 3.1 | 255.4 (320.0) |
+| mk_LilyGo_T3S3_sx1262_companion_radio_ble | LilyGo_T3S3_sx1262_companion_radio_ble | 1192.0 | 195.6 | 1620.4 (3008.0) | 166.1 | 3.1 | 150.8 (320.0) |
+| mk_LilyGo_T3S3_sx1262_companion_radio_wifi | mk_base_LilyGo_T3S3_sx1262_companion_radio_wifi | 1019.7 | 196.1 | 1792.2 (3008.0) | 166.5 | 3.1 | 150.5 (320.0) |
+| mk_LilyGo_T3S3_sx1262_repeater | LilyGo_T3S3_sx1262_repeater | 1091.2 | 196.4 | 1720.5 (3008.0) | 59.4 | 3.1 | 257.5 (320.0) |
+
+`mk_base_LilyGo_T3S3_sx1262_companion_radio_wifi` is upstream code only: the T3-S3 companion with the WiFi interface, built as upstream's `Heltec_v3_companion_radio_wifi` is, on the 4 MB table. Upstream has no such env. Upstream's WiFi companions replace BLE rather than add to it, which is why they are smaller than the BLE ones.
+
+## What fits
+
+- **ESP32-S3.** The core adds about 196 KB. The T3-S3 does not fit upstream's `default.csv`: its BLE companion is 1192 KB of a 1280 KB slot, and 1388 KB with the core. On the Meshkeep 4 MB table (one 2.94 MB slot) the WiFi companion with the core is 1216 KB. Adding the web page budget (256 KB) and RaptorQ (about 164 KB on ESP32-S3 in the meshkeep-spec#34 spike, which includes HAL code) gives about 1.6 MB, leaving about 1.3 MB of the slot. **The LilyGo T3-S3 fits**, on the 4 MB table only.
+- **nRF52840, repeater bases.** Both fit with room: 165 KB (RAK4631) and 327 KB (T1000-E) of flash free after the core.
+- **nRF52840, RAK4631 companion.** Fits with 31.7 KB of flash free: little room for anything else. RaptorQ (about 140 KB of flash on thumbv7em in the #34 spike) does not fit; it is short by about 110 KB. This matches the design, which leaves RaptorQ off the nRF52840 in version 1. Options if it is wanted later: drop RaptorQ's 64 KB GF(256) multiply table for a log/exp table pair (smaller, slower), move it to a depot-only build, or trim the upstream companion (the RAK env carries sensor and GPS code the T1000-E's does not).
+- **nRF52840, T1000-E companion.** 199 KB of flash free after the core, so RaptorQ's flash would fit; its RAM would not be settled until the bench measures free heap with BLE active (K = 4 decode peaks at about 40 KB on a 32-bit host).
+
+## Not covered here
+
+- RaptorQ is not linked: `meshkeep-ffi` has no `raptorq` feature yet, and the design keeps it off firmware until ADR 0019's conditions are met. The RaptorQ figures above are from the #34 spike, not this build.
+- No image was run on a board. Heap budgets, reserves (64 KB on ESP32, 16 KB on nRF52 in the probe) and stack use are open parameters for the bench.
+- A depot's RAM log must be at least five 4 KB segments (core `MIN_SEGMENT_BYTES` and reserve), and the core clamps it to a quarter of `heap_budget`, so a depot needs a budget of at least 80 KB even though the probe's depot holds about 5 KB.
