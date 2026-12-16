@@ -1,0 +1,52 @@
+name: Meshkeep builds
+
+# Push to main, Meshkeep tags and manual runs only. Never pull_request.
+on:
+  push:
+    branches: [main]
+    tags: ['meshkeep-*']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        target:
+          # Depot firmware does not exist yet; the repeater envs are the base it will grow from.
+          - Heltec_v3_companion_radio_ble
+          - Heltec_v3_repeater
+          - heltec_v4_companion_radio_ble
+          - heltec_v4_repeater
+          - LilyGo_T3S3_sx1262_companion_radio_ble
+          - LilyGo_T3S3_sx1262_repeater
+          - T_Beam_S3_Supreme_SX1262_companion_radio_ble
+          - T_Beam_S3_Supreme_SX1262_repeater
+          - RAK_4631_companion_radio_ble
+          - RAK_4631_repeater
+          - t1000e_companion_radio_ble
+          - t1000e_repeater
+    steps:
+      - uses: actions/checkout@v6
+
+      - uses: ./.github/actions/setup-build-environment
+
+      # The shared action takes the text after the last '-' in the tag, which would label
+      # meshkeep-vX.Y.Z-upstream-A.B.C as A.B.C. Keep the whole Meshkeep version instead.
+      - name: Set Meshkeep version
+        if: startsWith(github.ref, 'refs/tags/meshkeep-')
+        run: echo "GIT_TAG_VERSION=${GITHUB_REF#refs/tags/meshkeep-}" >> "$GITHUB_ENV"
+
+      - name: Build
+        env:
+          FIRMWARE_VERSION: ${{ env.GIT_TAG_VERSION }}
+        run: bash build.sh build-firmware ${{ matrix.target }}
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: ${{ matrix.target }}
+          path: out
