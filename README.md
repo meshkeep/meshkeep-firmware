@@ -1,6 +1,12 @@
-## About MeshCore
+# Meshkeep firmware (fork of MeshCore)
 
-MeshCore is a lightweight, portable C++ library that enables multi-hop packet routing for embedded projects using LoRa and other packet radios. It is designed for developers who want to create resilient, decentralized communication networks that work without the internet.
+This is the Meshkeep fork of [MeshCore](https://github.com/meshcore-dev/MeshCore), a lightweight, portable C++ library for multi-hop packet routing over LoRa and other packet radios. Meshkeep adds guaranteed delivery to MeshCore private channels for event organisers. The design is in [meshkeep-spec](https://github.com/meshkeep/meshkeep-spec).
+
+The fork tracks meshcore-dev releases. The `upstream` branch mirrors meshcore-dev `main`; `main` carries the Meshkeep changes. All Meshkeep code lives in the [`meshkeep/`](./meshkeep/) directory, so upstream files stay as close to upstream as possible.
+
+The fork never changes on-air formats. It is not affiliated with or endorsed by the MeshCore team.
+
+MeshCore is released under the MIT License. The upstream licence and copyright notices are kept in [license.txt](./license.txt), and the rest of this README is the upstream MeshCore documentation.
 
 ## 🔍 What is MeshCore?
 
