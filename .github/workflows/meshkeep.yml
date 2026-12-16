@@ -41,6 +41,11 @@ jobs:
         if: startsWith(github.ref, 'refs/tags/meshkeep-')
         run: echo "GIT_TAG_VERSION=${GITHUB_REF#refs/tags/meshkeep-}" >> "$GITHUB_ENV"
 
+      # Release images: the Meshkeep boot probe refuses to compile with this set.
+      - name: Mark release build
+        if: startsWith(github.ref, 'refs/tags/meshkeep-')
+        run: echo "PLATFORMIO_BUILD_FLAGS=-DMESHKEEP_RELEASE=1" >> "$GITHUB_ENV"
+
       - name: Build
         env:
           FIRMWARE_VERSION: ${{ env.GIT_TAG_VERSION }}
@@ -50,3 +55,93 @@ jobs:
         with:
           name: ${{ matrix.target }}
           path: out
+
+  # Upstream env and the same env with the Meshkeep core and boot probe linked
+  # (mk_probe_ envs in meshkeep/platformio.ini), built side by side so the size
+  # difference is the core's. Probe images are test images: never on tag runs.
+  core:
+    if: ${{ !startsWith(github.ref, 'refs/tags/') }}
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { base: RAK_4631_companion_radio_ble, env: mk_probe_RAK_4631_companion_radio_ble, rust: nrf52 }
+          - { base: RAK_4631_repeater, env: mk_probe_RAK_4631_repeater, rust: nrf52 }
+          - { base: t1000e_companion_radio_ble, env: mk_probe_t1000e_companion_radio_ble, rust: nrf52 }
+          - { base: t1000e_repeater, env: mk_probe_t1000e_repeater, rust: nrf52 }
+          - { base: Heltec_v3_companion_radio_ble, env: mk_probe_Heltec_v3_companion_radio_ble, rust: esp32s3 }
+          - { base: Heltec_v3_companion_radio_wifi, env: mk_probe_Heltec_v3_companion_radio_wifi, rust: esp32s3 }
+          - { base: Heltec_v3_repeater, env: mk_probe_Heltec_v3_repeater, rust: esp32s3 }
+          - { base: LilyGo_T3S3_sx1262_companion_radio_ble, env: mk_probe_LilyGo_T3S3_sx1262_companion_radio_ble, rust: esp32s3 }
+          - { base: LilyGo_T3S3_sx1262_repeater, env: mk_probe_LilyGo_T3S3_sx1262_repeater, rust: esp32s3 }
+          - { base: mk_base_LilyGo_T3S3_sx1262_companion_radio_wifi, env: mk_probe_LilyGo_T3S3_sx1262_companion_radio_wifi, rust: esp32s3 }
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          submodules: true
+
+      - uses: ./.github/actions/setup-build-environment
+
+      - if: matrix.rust == 'nrf52'
+        uses: dtolnay/rust-toolchain@1.93.1
+        with:
+          targets: thumbv7em-none-eabihf
+
+      # Espressif's Rust fork: there is no 1.93.1 build, 1.93.0.0 is the nearest.
+      - if: matrix.rust == 'esp32s3'
+        uses: esp-rs/xtensa-toolchain@v1.6
+        env:
+          # espup lists releases through the GitHub API; unauthenticated runners hit its rate limit.
+          GITHUB_TOKEN: ${{ github.token }}
+        with:
+          default: false
+          buildtargets: esp32s3
+          ldproxy: false
+          version: 1.93.0.0
+
+      - uses: actions/cache@v5
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+          key: ${{ runner.os }}-cargo-${{ matrix.rust }}-${{ hashFiles('meshkeep/core/Cargo.lock') }}
+
+      - name: Build upstream base
+        run: pio run -c meshkeep/platformio.ini -e ${{ matrix.base }} 2>&1 | tee base.log
+
+      - name: Build with the core
+        run: pio run -c meshkeep/platformio.ini -e ${{ matrix.env }} 2>&1 | tee core.log
+
+      - name: Sizes
+        run: |
+          mkdir -p sizes
+          python3 meshkeep/build/sizes.py record ${{ matrix.base }} base.log ${{ matrix.env }} core.log > sizes/${{ matrix.env }}.json
+          cat sizes/${{ matrix.env }}.json
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: sizes-${{ matrix.env }}
+          path: sizes
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: ${{ matrix.env }}
+          path: |
+            .pio/build/${{ matrix.env }}/firmware*.bin
+            .pio/build/${{ matrix.env }}/firmware*.hex
+            .pio/build/${{ matrix.env }}/firmware*.uf2
+            .pio/build/${{ matrix.env }}/firmware*.zip
+
+  sizes:
+    needs: core
+    if: ${{ always() && !startsWith(github.ref, 'refs/tags/') }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/download-artifact@v7
+        with:
+          pattern: sizes-*
+          path: sizes
+          merge-multiple: true
+      - run: python3 meshkeep/build/sizes.py table sizes | tee -a "$GITHUB_STEP_SUMMARY"

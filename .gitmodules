@@ -1,0 +1,3 @@
+[submodule "meshkeep/core"]
+	path = meshkeep/core
+	url = https://github.com/meshkeep/meshkeep-core.git
