@@ -3,7 +3,7 @@ name: Meshkeep builds
 # Push to main, Meshkeep tags and manual runs only. Never pull_request.
 on:
   push:
-    branches: [main, mk-67-upstream-ci]
+    branches: [main]
     tags: ['meshkeep-*']
   workflow_dispatch:
 
