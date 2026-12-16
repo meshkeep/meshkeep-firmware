@@ -1,6 +1,6 @@
 # Sizes
 
-What the Meshkeep core adds to each board's image, from the `core` job of the `meshkeep` workflow (meshkeep-spec#69). Each row builds an upstream env and the same env with the core linked (`mk_` env in `meshkeep/platformio.ini`), and compares PlatformIO's size check. The workflow's `sizes` job prints the current table; the figures below are from run 49885537368 on meshkeep-core 3491db6 (ABI 0.2, `meshkeep-ffi` without RaptorQ), Rust 1.93.1 for nRF52 and Espressif's 1.93.0.0 for ESP32-S3.
+What the Meshkeep core adds to each board's image, from the `core` job of the `meshkeep` workflow (meshkeep-spec#69). Each row builds an upstream env and the same env with the core linked (`mk_probe_` env in `meshkeep/platformio.ini`), and compares PlatformIO's size check. The workflow's `sizes` job prints the current table; the figures below are from run 49885537368 on meshkeep-core 3491db6 (ABI 0.2, `meshkeep-ffi` without RaptorQ), Rust 1.93.1 for nRF52 and Espressif's 1.93.0.0 for ESP32-S3.
 
 - Flash is the app region: the app partition on ESP32 (1.25 MB upstream `default.csv`, 2.94 MB Meshkeep `meshkeep/partitions/4mb.csv` on the T3-S3, 3.19 MB on the 8 MB Heltec V3), the application area on nRF52.
 - RAM is static `.data` and `.bss` only. The core's node lives on the heap within `heap_budget`: on a 64-bit host the probe's member holds 1.6 KB and its depot 5.1 KB (peak). On-target heap figures need a bench run of the probe, which prints them on serial.
@@ -8,16 +8,16 @@ What the Meshkeep core adds to each board's image, from the `core` job of the `m
 
 | Env | Base | Flash base KB | Flash added KB | Flash free after KB (of KB) | RAM base KB | RAM added KB | RAM free after KB (of KB) |
 |---|---|---|---|---|---|---|---|
-| mk_RAK_4631_companion_radio_ble | RAK_4631_companion_radio_ble | 499.6 | 164.8 | 31.7 (696.0) | 146.7 | 3.1 | 80.2 (230.0) |
-| mk_RAK_4631_repeater | RAK_4631_repeater | 466.4 | 164.7 | 164.9 (796.0) | 37.1 | 3.1 | 189.9 (230.0) |
-| mk_t1000e_companion_radio_ble | t1000e_companion_radio_ble | 330.9 | 161.6 | 199.4 (692.0) | 142.4 | 3.1 | 84.5 (230.0) |
-| mk_t1000e_repeater | t1000e_repeater | 302.9 | 161.6 | 327.4 (792.0) | 32.6 | 3.1 | 194.3 (230.0) |
-| mk_Heltec_v3_companion_radio_ble | Heltec_v3_companion_radio_ble | 1640.3 | 195.4 | 1428.3 (3264.0) | 190.5 | 3.1 | 126.4 (320.0) |
-| mk_Heltec_v3_companion_radio_wifi | Heltec_v3_companion_radio_wifi | 1089.6 | 196.3 | 1978.1 (3264.0) | 168.6 | 3.1 | 148.3 (320.0) |
-| mk_Heltec_v3_repeater | Heltec_v3_repeater | 1159.4 | 196.3 | 1908.3 (3264.0) | 61.6 | 3.1 | 255.4 (320.0) |
-| mk_LilyGo_T3S3_sx1262_companion_radio_ble | LilyGo_T3S3_sx1262_companion_radio_ble | 1192.0 | 195.6 | 1620.4 (3008.0) | 166.1 | 3.1 | 150.8 (320.0) |
-| mk_LilyGo_T3S3_sx1262_companion_radio_wifi | mk_base_LilyGo_T3S3_sx1262_companion_radio_wifi | 1019.7 | 196.1 | 1792.2 (3008.0) | 166.5 | 3.1 | 150.5 (320.0) |
-| mk_LilyGo_T3S3_sx1262_repeater | LilyGo_T3S3_sx1262_repeater | 1091.2 | 196.4 | 1720.5 (3008.0) | 59.4 | 3.1 | 257.5 (320.0) |
+| mk_probe_RAK_4631_companion_radio_ble | RAK_4631_companion_radio_ble | 499.6 | 164.8 | 31.7 (696.0) | 146.7 | 3.1 | 80.2 (230.0) |
+| mk_probe_RAK_4631_repeater | RAK_4631_repeater | 466.4 | 164.7 | 164.9 (796.0) | 37.1 | 3.1 | 189.9 (230.0) |
+| mk_probe_t1000e_companion_radio_ble | t1000e_companion_radio_ble | 330.9 | 161.6 | 199.4 (692.0) | 142.4 | 3.1 | 84.5 (230.0) |
+| mk_probe_t1000e_repeater | t1000e_repeater | 302.9 | 161.6 | 327.4 (792.0) | 32.6 | 3.1 | 194.3 (230.0) |
+| mk_probe_Heltec_v3_companion_radio_ble | Heltec_v3_companion_radio_ble | 1640.3 | 195.4 | 1428.3 (3264.0) | 190.5 | 3.1 | 126.4 (320.0) |
+| mk_probe_Heltec_v3_companion_radio_wifi | Heltec_v3_companion_radio_wifi | 1089.6 | 196.3 | 1978.1 (3264.0) | 168.6 | 3.1 | 148.3 (320.0) |
+| mk_probe_Heltec_v3_repeater | Heltec_v3_repeater | 1159.4 | 196.3 | 1908.3 (3264.0) | 61.6 | 3.1 | 255.4 (320.0) |
+| mk_probe_LilyGo_T3S3_sx1262_companion_radio_ble | LilyGo_T3S3_sx1262_companion_radio_ble | 1192.0 | 195.6 | 1620.4 (3008.0) | 166.1 | 3.1 | 150.8 (320.0) |
+| mk_probe_LilyGo_T3S3_sx1262_companion_radio_wifi | mk_base_LilyGo_T3S3_sx1262_companion_radio_wifi | 1019.7 | 196.1 | 1792.2 (3008.0) | 166.5 | 3.1 | 150.5 (320.0) |
+| mk_probe_LilyGo_T3S3_sx1262_repeater | LilyGo_T3S3_sx1262_repeater | 1091.2 | 196.4 | 1720.5 (3008.0) | 59.4 | 3.1 | 257.5 (320.0) |
 
 `mk_base_LilyGo_T3S3_sx1262_companion_radio_wifi` is upstream code only: the T3-S3 companion with the WiFi interface, built as upstream's `Heltec_v3_companion_radio_wifi` is, on the 4 MB table. Upstream has no such env. Upstream's WiFi companions replace BLE rather than add to it, which is why they are smaller than the BLE ones.
 

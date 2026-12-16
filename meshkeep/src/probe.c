@@ -2,6 +2,14 @@
  * fixtures from meshkeep-core: test material, never a real channel. */
 #include "probe.h"
 
+/* The probe joins a test channel whose secret is public. Never in a release. */
+#if defined(MESHKEEP_RELEASE)
+#error "the Meshkeep boot probe must not be in a release build"
+#endif
+#if !MESHKEEP_PROBE
+#error "the Meshkeep boot probe is built only in mk_probe_ envs"
+#endif
+
 #include <stdio.h>
 #include <string.h>
 

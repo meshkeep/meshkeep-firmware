@@ -8,6 +8,10 @@
 
 #include "probe.h"
 
+#if !MESHKEEP_PROBE
+#error "meshkeep/src is the boot probe: build it only in mk_probe_ envs"
+#endif
+
 #if defined(ESP32)
 #include <esp_heap_caps.h>
 #include <esp_system.h>
@@ -74,10 +78,17 @@ static void on_random(void *, uint8_t *p, size_t n) {
 #endif
 }
 
-// malloc gives 8-byte alignment on both platforms. A larger alignment is
-// over-allocated, with the block's start stored just below the result.
+// What malloc guarantees: 4 bytes on ESP-IDF 4.4, 8 on nRF52's newlib. A
+// larger alignment is over-allocated, with the block's start stored just
+// below the result.
+#if defined(ESP32)
+static const size_t MALLOC_ALIGN = 4;
+#else
+static const size_t MALLOC_ALIGN = 8;
+#endif
+
 static void *on_alloc(void *, size_t size, size_t align) {
-  if (align <= 8) return malloc(size);
+  if (align <= MALLOC_ALIGN) return malloc(size);
   uint8_t *raw = (uint8_t *)malloc(size + align + sizeof(void *));
   if (raw == NULL) return NULL;
   uintptr_t p = ((uintptr_t)raw + sizeof(void *) + align - 1) & ~(uintptr_t)(align - 1);
@@ -86,7 +97,7 @@ static void *on_alloc(void *, size_t size, size_t align) {
 }
 
 static void on_free(void *, void *p, size_t, size_t align) {
-  if (align <= 8) {
+  if (align <= MALLOC_ALIGN) {
     free(p);
   } else if (p != NULL) {
     free(((void **)p)[-1]);
