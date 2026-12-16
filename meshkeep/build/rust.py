@@ -17,6 +17,10 @@ TARGETS = {
     "esp32s3": ("xtensa-esp32s3-none-elf", "esp", ["-Zbuild-std=core,alloc"]),
 }
 
+# setup()'s symbol, which meshkeep/src/boot.cpp wraps: the nRF52 core declares
+# it extern "C", the ESP32 core as C++.
+SETUP = {"nordicnrf52": "setup", "esp32s3": "_Z5setupv"}
+
 
 def fail(msg):
     sys.stderr.write("meshkeep: %s\n" % msg)
@@ -55,5 +59,23 @@ if subprocess.call(cmd, env=child_env) != 0:
 lib_dir = os.path.join(target_dir, target, "firmware")
 lib = os.path.join(lib_dir, "libmeshkeep_ffi.a")
 env.Append(LIBPATH=[lib_dir], LIBS=["meshkeep_ffi"])  # noqa: F821
+env.Append(LINKFLAGS=["-Wl,--wrap=" + SETUP[key]])  # noqa: F821
+elf = os.path.join("$BUILD_DIR", "${PROGNAME}.elf")
 # Relink when the library changes.
-env.Depends(os.path.join("$BUILD_DIR", "${PROGNAME}.elf"), lib)  # noqa: F821
+env.Depends(elf, lib)  # noqa: F821
+
+
+# A wrap that matches nothing links cleanly and drops the probe and the core,
+# so check the image has both.
+def check_linked(target, source, env):
+    nm = env.subst("$CC").replace("gcc", "nm")
+    out = subprocess.run([nm, str(target[0])], capture_output=True, text=True, check=True).stdout
+    names = {line.split()[-1] for line in out.splitlines() if line.strip()}
+    for want in ("__wrap_" + SETUP[key], "mk_init"):
+        if want not in names:
+            sys.stderr.write("meshkeep: %s is not in the image\n" % want)
+            env.Exit(1)
+    print("meshkeep: probe and core linked")
+
+
+env.AddPostAction(elf, check_linked)  # noqa: F821

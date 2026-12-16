@@ -1,6 +1,8 @@
-// Runs the core probe once, after upstream's setup(). The Meshkeep envs link
-// with -Wl,--wrap=setup, so the framework's call to setup() lands here and no
-// upstream file changes. Single-threaded: everything runs in the loop task.
+// Runs the core probe once, after upstream's setup(). meshkeep/build/rust.py
+// links with -Wl,--wrap on setup's symbol, so the framework's call to setup()
+// lands here and no upstream file changes. The symbol differs: the nRF52 core
+// declares setup() extern "C", the ESP32 core does not. Single-threaded:
+// everything runs in the loop task.
 #include <Arduino.h>
 #include <stdlib.h>
 
@@ -30,7 +32,15 @@ static const size_t HEAP_RESERVE = 64 * 1024;
 static const size_t HEAP_RESERVE = 16 * 1024;
 #endif
 
-extern "C" void __real_setup(void);
+#if defined(ESP32)
+#define MK_REAL_SETUP __real__Z5setupv
+#define MK_WRAP_SETUP __wrap__Z5setupv
+#else
+#define MK_REAL_SETUP __real_setup
+#define MK_WRAP_SETUP __wrap_setup
+#endif
+
+extern "C" void MK_REAL_SETUP(void);
 
 static void on_random(void *, uint8_t *p, size_t n) {
 #if defined(ESP32)
@@ -115,8 +125,8 @@ static size_t free_heap(void) {
 #endif
 }
 
-extern "C" void __wrap_setup(void) {
-  __real_setup();
+extern "C" void MK_WRAP_SETUP(void) {
+  MK_REAL_SETUP();
 
   size_t avail = free_heap();
   Serial.printf("meshkeep: largest free heap block %u\r\n", (unsigned)avail);
