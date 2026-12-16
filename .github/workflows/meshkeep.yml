@@ -133,6 +133,40 @@ jobs:
             .pio/build/${{ matrix.env }}/firmware*.uf2
             .pio/build/${{ matrix.env }}/firmware*.zip
 
+  # Depot store self-test images (meshkeep/blocktest, meshkeep-spec#71). Test
+  # images that never start the radio: never on tag runs.
+  store:
+    if: ${{ !startsWith(github.ref, 'refs/tags/') }}
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        env:
+          - mk_blocktest_Heltec_v3
+          - mk_blocktest_heltec_v4
+          - mk_blocktest_LilyGo_T3S3_sx1262
+          - mk_blocktest_T_Beam_S3_Supreme_SX1262
+          - mk_blocktest_RAK_4631
+          - mk_blocktest_t1000e
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          submodules: true
+
+      - uses: ./.github/actions/setup-build-environment
+
+      - name: Build
+        run: pio run -c meshkeep/platformio.ini -e ${{ matrix.env }}
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: ${{ matrix.env }}
+          path: |
+            .pio/build/${{ matrix.env }}/firmware*.bin
+            .pio/build/${{ matrix.env }}/firmware*.hex
+            .pio/build/${{ matrix.env }}/firmware*.uf2
+            .pio/build/${{ matrix.env }}/firmware*.zip
+
   sizes:
     needs: core
     if: ${{ always() && !startsWith(github.ref, 'refs/tags/') }}
