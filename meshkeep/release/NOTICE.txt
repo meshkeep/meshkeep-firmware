@@ -22,16 +22,21 @@ Included in ESP32 images (Heltec V3, Heltec V4, LilyGo T3S3, T-Beam S3 Supreme)
     Text: LGPL-2.1.txt
     Source: https://github.com/espressif/arduino-esp32
 
-Included in nRF52 images (RAK4631, T1000-E)
+Third-party libraries and frameworks
 
-  Adafruit nRF52 Arduino core and bootloader support: the licences in the
-  upstream sources named below.
-    Source: https://github.com/adafruit/Adafruit_nRF52_Arduino
+  THIRD-PARTY-NOTICES.txt carries the full licence text of every library and
+  framework package built into the images (RadioLib, Adafruit and Arduino
+  libraries, the Adafruit nRF52 Arduino core with its LGPL-2.1 Arduino-derived
+  files, nrfx BSD-3-Clause, TinyUSB MIT, FreeRTOS MIT, arduino-esp32 and its
+  components), generated from the files shipped with each package at build
+  time, followed by the licences of the Rust crates linked into the Meshkeep
+  core (generated with cargo-about).
 
-Other libraries linked into the images (RadioLib, Adafruit and Arduino
-libraries, CRC and crypto helpers) carry their own licences, listed in the
-`lib_deps` of the upstream platformio.ini files and in each library's source.
+Source offer
 
-Source for this release: https://github.com/meshkeep/meshkeep-firmware at the
-tag named in the release. The LGPL-2.1 components can be relinked: rebuild
-from that source with PlatformIO.
+  Source for this release: https://github.com/meshkeep/meshkeep-firmware at
+  the tag named in the release, with the Meshkeep core as the submodule
+  recorded there. The LGPL-2.1 components (arduino-esp32, the Adafruit nRF52
+  Arduino core) can be replaced and relinked: rebuild from that source with
+  PlatformIO. Corresponding source for any other component is at the
+  repository named in its notice.

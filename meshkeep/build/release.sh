@@ -5,7 +5,7 @@
 #       Build one env from the repository root and copy its flashable images
 #       to <outdir>, named <env>-<version>.<ext>.
 #   release.sh bundle <artifacts-dir> <version> <outdir>
-#       Collect every image under <artifacts-dir> into <outdir>, add the
+#       (<artifacts-dir>/rust-notices.txt is the cargo-about output.) Collect every image under <artifacts-dir> into <outdir>, add the
 #       licence notices and SHA256SUMS.
 set -euo pipefail
 
@@ -22,6 +22,12 @@ case "$cmd" in
     pio run -c meshkeep/platformio.ini -e "$env"
     b=.pio/build/$env
     name="${env}-${label}"
+    case "$platform" in
+      esp32) framework=arduinoespressif32 ;;
+      nrf52) framework=arduinoadafruitnrf52 ;;
+      *) echo "unknown platform: $platform" >&2; exit 2 ;;
+    esac
+    python3 -I meshkeep/build/notices.py collect "$env" "$out/licences-${env}.txt" "$framework"
     case "$platform" in
       esp32)
         pio run -c meshkeep/platformio.ini -t mergebin -e "$env"
@@ -48,6 +54,13 @@ case "$cmd" in
       cp "$f" "$out/"
       count=$((count + 1))
     done < <(find "$art" -type f \( -name '*.uf2' -o -name '*.zip' -o -name '*.bin' \) | sort)
+    python3 -I meshkeep/build/notices.py merge "$out/THIRD-PARTY-NOTICES.txt" $(find "$art" -type f -name 'licences-*.txt' | sort)
+    if [ -f "$art/rust-notices.txt" ]; then
+      { echo; cat "$art/rust-notices.txt"; } >> "$out/THIRD-PARTY-NOTICES.txt"
+    else
+      echo "rust-notices.txt missing" >&2
+      exit 1
+    fi
     if [ "$count" -eq 0 ]; then
       echo "no images found under $art" >&2
       exit 1
