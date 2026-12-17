@@ -14,6 +14,7 @@ Upstream publishes tags `companion-vX.Y.Z`, `repeater-vX.Y.Z` and `room-server-v
 4. Bring `meshkeep/depot/main.cpp` up to date: it is a copy of `examples/simple_repeater/main.cpp` with every Meshkeep change marked `Meshkeep:`. Diff upstream's file between the old and new tag (`git diff <old-tag> <tag> -- examples/simple_repeater/main.cpp`) and apply the same change to the copy, keeping upstream's formatting. Also check that `DepotMesh` still overrides `logRxRaw`, `logTx` and `logTxFail` in `examples/simple_repeater/MyMesh.h` and that `Dispatcher` still offers `obtainNewPacket`, `tryParsePacket`, `sendPacket` and the outbound queue calls `DepotMesh::feedDepot` uses.
 5. Run the compatibility test in `meshkeep/COMPAT.md` (added by meshkeep-spec#68; stock repeaters and companions, byte-compared packets). It gates the release.
 6. Merge, then tag `meshkeep-vX.Y.Z-upstream-X.Y.Z` on `main`.
+7. The tag triggers the release build: see [RELEASE.md](RELEASE.md).
 
 Upstream's release, pages, stale-bot and pull-request workflows are disabled in this repo's settings (the files are untouched, so merges stay clean). Never push upstream tags to this fork and never re-enable those workflows: they would publish releases and a docs site from the fork. Only the `meshkeep` workflow runs. A `meshkeep-vX.Y.Z-upstream-A.B.C` tag builds firmware labelled `vX.Y.Z-upstream-A.B.C`.
 
