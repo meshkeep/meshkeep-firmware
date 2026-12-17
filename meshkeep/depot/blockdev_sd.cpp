@@ -20,8 +20,8 @@
 #include <stdio.h>
 #include <string.h>
 
+#include "ff.h"  // before diskio.h, which uses its types
 #include "diskio.h"
-#include "ff.h"
 
 #include "blockdev.h"
 
