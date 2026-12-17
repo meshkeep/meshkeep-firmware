@@ -2,7 +2,20 @@
 
 Upstream is [meshcore-dev/MeshCore](https://github.com/meshcore-dev/MeshCore) only. Never use meshcore.co.uk or software derived from it. The policy is [ADR 0007](https://github.com/meshkeep/meshkeep-spec/blob/main/docs/adr/0007-firmware-fork-policy.md): the fork never changes on-air formats, and Meshkeep code stays under `meshkeep/` so merges stay easy.
 
-Branches: `upstream` mirrors meshcore-dev `main`. `main` is ours: upstream plus `meshkeep/`, the Meshkeep workflow and small patches.
+Branches: `upstream` mirrors meshcore-dev `main`. `main` is ours: upstream plus `meshkeep/` and the files below.
+
+## Files outside `meshkeep/`
+
+These are the only differences from upstream outside `meshkeep/`. Check with `git diff --stat $(git merge-base origin/upstream origin/main) origin/main -- . ':!meshkeep'`; anything else is a mistake to undo.
+
+| File | Change |
+|---|---|
+| `README.md` | Meshkeep section on top; upstream's text below it unchanged |
+| `.gitmodules` | the `meshkeep/core` submodule |
+| `.github/workflows/meshkeep.yml` | new: Meshkeep builds |
+| `.github/workflows/meshkeep-release.yml` | new: Meshkeep releases ([RELEASE.md](RELEASE.md)) |
+
+The depot changes no upstream source: `meshkeep/depot/main.cpp` is a marked copy of the repeater's `main.cpp`, and the probe envs wrap `setup` at link time.
 
 ## Taking a release
 
@@ -11,7 +24,7 @@ Upstream publishes tags `companion-vX.Y.Z`, `repeater-vX.Y.Z` and `room-server-v
 1. Run `meshkeep/scripts/upstream-merge.sh companion-vX.Y.Z` from a clean checkout. It adds a `meshcore` remote if missing, fetches tags, fast-forwards the `upstream` branch to upstream `main`, merges the tag into `upstream-merge/companion-vX.Y.Z` (cut from `main`) and pushes it. Use `--no-push` to try it locally. If the tag is already in `main` it says so and stops.
 2. If it reports conflicts, resolve them in the checkout the script left on that branch, `git commit`, `git push -u origin upstream-merge/companion-vX.Y.Z`. Keep upstream behaviour: take upstream's side unless the change is a Meshkeep patch outside `meshkeep/`, and then re-apply the patch on top of upstream's new code. A conflict in `meshkeep/` is ours to resolve. Do not edit upstream files to make Meshkeep code fit; move the code instead.
 3. Open a PR against `main` and let the `meshkeep` workflow build every env (run it with `workflow_dispatch` on the branch).
-4. Bring `meshkeep/depot/main.cpp` up to date: it is a copy of `examples/simple_repeater/main.cpp` with every Meshkeep change marked `Meshkeep:`. Diff upstream's file between the old and new tag (`git diff <old-tag> <tag> -- examples/simple_repeater/main.cpp`) and apply the same change to the copy, keeping upstream's formatting. Also check that `DepotMesh` still overrides `logRxRaw`, `logTx` and `logTxFail` in `examples/simple_repeater/MyMesh.h` and that `Dispatcher` still offers `obtainNewPacket`, `tryParsePacket`, `sendPacket` and the outbound queue calls `DepotMesh::feedDepot` uses.
+4. Bring `meshkeep/depot/main.cpp` up to date: it is a copy of `examples/simple_repeater/main.cpp` with every Meshkeep change marked `Meshkeep:`. Diff upstream's file between the old and new tag (`git diff <old-tag> <tag> -- examples/simple_repeater/main.cpp`) and apply the same change to the copy, keeping upstream's formatting. Also check that `MyMesh` (`examples/simple_repeater/MyMesh.h`) still has the `logRxRaw`, `logTx` and `logTxFail` overrides that `DepotMesh` overrides in turn, and that `Dispatcher` still offers `obtainNewPacket`, `tryParsePacket`, `sendPacket` and the outbound queue calls `DepotMesh::feedDepot` uses.
 5. Run the compatibility test in `meshkeep/COMPAT.md` (added by meshkeep-spec#68; stock repeaters and companions, byte-compared packets). It gates the release.
 6. Merge, then tag `meshkeep-vX.Y.Z-upstream-X.Y.Z` on `main`.
 7. The tag triggers the release build: see [RELEASE.md](RELEASE.md).

@@ -13,7 +13,7 @@ Firmware side of the Meshkeep depot: the depot role built on the repeater, and t
 | `mk_depot_LilyGo_T3S3_sx1262` | LilyGo T3-S3 | microSD |
 | `mk_depot_RAK_4631` | RAK4631 with RAK15001 | QSPI NOR |
 
-The T1000-E has no depot build yet: see [pins](#pins).
+The T1000-E has no depot build yet: see [pins](#pins). The T-Beam Supreme has a store adapter and a self-test env but no depot env yet.
 
 ```
 pio run -c meshkeep/platformio.ini -e mk_depot_RAK_4631
