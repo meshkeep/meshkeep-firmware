@@ -118,7 +118,13 @@ jobs:
         with:
           submodules: true
       - uses: dtolnay/rust-toolchain@1.93.1
-      - run: cargo install cargo-about --locked
+      - uses: actions/cache@v5
+        id: about
+        with:
+          path: ~/.cargo/bin/cargo-about
+          key: cargo-about-0.9.3
+      - if: steps.about.outputs.cache-hit != 'true'
+        run: cargo install cargo-about --locked --version 0.9.3 --features cli
       - name: Licences of the core's crates
         run: |
           cargo about generate --fail --manifest-path meshkeep/core/crates/meshkeep-ffi/Cargo.toml \
