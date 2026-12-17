@@ -4,7 +4,7 @@
  *
  *   MESHKEEP_STORE_FLASH  ESP32-S3 data partition "mkstore" (Heltec V3, V4)
  *   MESHKEEP_STORE_QSPI   nRF52840 external NOR over QSPI (RAK4631 with
- *                         RAK15001, T1000-E)
+ *                         RAK15001)
  *   MESHKEEP_STORE_SD     MESHKEEP.STO on a FAT microSD card (LilyGo T3-S3,
  *                         T-Beam Supreme)
  *

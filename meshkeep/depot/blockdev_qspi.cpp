@@ -1,6 +1,6 @@
 // nRF52840 external NOR flash, driven raw through the QSPI peripheral's
 // registers (no LittleFS, no nrfx driver, no interrupt): the RAK15001 on a
-// RAK4631, the on-board chip on a T1000-E. The chip is identified by its JEDEC
+// RAK4631. The chip is identified by its JEDEC
 // ID and the whole chip is the device: 4 KB blocks (sector erase), program
 // unit 4. Single-line read and page program only, so IO2 and IO3 may be left
 // unconnected and the chip's quad-enable bit is never touched. With quad
