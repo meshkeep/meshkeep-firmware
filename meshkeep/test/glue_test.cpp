@@ -142,11 +142,45 @@ static void test_priorities() {
   CHECK(mk_tx_priority(MK_TX_MEMBER) < 0xFF);         // the queue's search starts at 0xFF
 }
 
+static void test_ceilings() {
+  mk_ceil c;
+  memset(&c, 0, sizeof c);
+  uint8_t buf[MK_CEIL_VALUE_MAX];
+  CHECK(mk_ceil_raise(&c, 100, 1, 3, 7, 500) == 1);
+  CHECK(mk_ceil_raise(&c, 50, 1, 3, 7, 400) == 0);  // raise only
+  CHECK(mk_ceil_send(&c, 3, 7) == 500 && c.time == 100);
+  CHECK(mk_ceil_raise(&c, 100, 1, 3, 7, 756) == 1);
+  CHECK(mk_ceil_raise(&c, 200, 0, 0, 0, 0) == 1);
+  CHECK(c.time == 200 && c.n == 1);
+  CHECK(mk_ceil_send(&c, 3, 8) == 0);  // other epoch
+  CHECK(mk_ceil_send(&c, 4, 7) == 0);  // other slot
+  // A new epoch overwrites the slot's entry, even with a lower ceiling.
+  CHECK(mk_ceil_raise(&c, 200, 1, 3, 8, 10) == 1);
+  CHECK(c.n == 1 && mk_ceil_send(&c, 3, 8) == 10 && mk_ceil_send(&c, 3, 7) == 0);
+  CHECK(mk_ceil_raise(&c, 200, 1, 9, 0x1234, 77) == 1);
+  size_t n = mk_ceil_encode(&c, buf, sizeof buf);
+  CHECK(n == 5 + 2 * 7);
+  mk_ceil d;
+  CHECK(mk_ceil_decode(buf, n, &d));
+  CHECK(d.time == 200 && d.n == 2 && mk_ceil_send(&d, 3, 8) == 10 && mk_ceil_send(&d, 9, 0x1234) == 77);
+  CHECK(!mk_ceil_decode(buf, n - 1, &d));
+  CHECK(!mk_ceil_decode(buf, 3, &d));
+  CHECK(mk_ceil_encode(&c, buf, n - 1) == 0);
+  // The record stays bounded however many epochs pass.
+  for (uint16_t e = 0; e < 1000; e++) CHECK(mk_ceil_raise(&c, 0, 1, 3, e, e + 1) >= 0);
+  CHECK(c.n == 2);
+  for (int s = 0; s < 40; s++) mk_ceil_raise(&c, 0, 1, (uint8_t)s, 1, 1);
+  CHECK(c.n == MK_CEIL_MAX);
+  CHECK(mk_ceil_raise(&c, 0, 1, 200, 1, 1) == -1);
+  CHECK(mk_ceil_encode(&c, buf, sizeof buf) == MK_CEIL_VALUE_MAX);
+}
+
 int main() {
   test_frames();
   test_records();
   test_budget();
   test_priorities();
+  test_ceilings();
   if (failures) {
     printf("%d failed\n", failures);
     return 1;

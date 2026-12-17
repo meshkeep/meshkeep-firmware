@@ -90,3 +90,43 @@ uint32_t mk_blocks_within(uint32_t block_size, uint32_t prog_size, uint32_t bloc
  * replays and push batches, push symbols. */
 #define MK_TX_PRIORITY_BASE 0xF0
 uint8_t mk_tx_priority(uint8_t tx_class);
+
+/* ---- Ceiling copies (microSD) ----
+ * One firmware-private record holds the depot's keyed ceiling copies: the
+ * time ceiling and one (slot, epoch, send ceiling) entry per slot. An entry
+ * is overwritten when its slot's epoch changes, so the record never grows
+ * past MK_CEIL_MAX entries. Value: time (4 LE), count (1), then per entry
+ * slot (1), epoch (2 LE), send (4 LE). */
+
+#define MK_CEIL_CLASS 0xC0
+#define MK_CEIL_MAX 16
+#define MK_CEIL_VALUE_MAX (5 + MK_CEIL_MAX * 7)
+
+struct mk_ceil_entry {
+  uint8_t slot;
+  uint16_t epoch;
+  uint32_t send;
+};
+
+struct mk_ceil {
+  uint32_t time;
+  uint8_t n;
+  struct mk_ceil_entry e[MK_CEIL_MAX];
+};
+
+/* The record's key: MK_CEIL_CLASS then zeros. */
+void mk_ceil_key(uint8_t key[MK_KEY_LEN]);
+
+/* Returns the length, or 0 if `cap` is too small. */
+size_t mk_ceil_encode(const struct mk_ceil *c, uint8_t *out, size_t cap);
+
+/* Returns 1, or 0 if the value is not a whole, valid ceiling record. */
+int mk_ceil_decode(const uint8_t *v, size_t len, struct mk_ceil *c);
+
+/* The send ceiling for a slot and epoch; 0 if none or the epoch differs. */
+uint32_t mk_ceil_send(const struct mk_ceil *c, uint8_t slot, uint16_t epoch);
+
+/* Raises only: time to the larger, and, when `has_send`, the slot's send
+ * ceiling to the larger within the same epoch or replaced by another epoch's.
+ * Returns 1 if anything changed, 0 if not, -1 if the slot has no room. */
+int mk_ceil_raise(struct mk_ceil *c, uint32_t time_s, int has_send, uint8_t slot, uint16_t epoch, uint32_t send);

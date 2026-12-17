@@ -167,3 +167,73 @@ uint32_t mk_blocks_within(uint32_t block_size, uint32_t prog_size, uint32_t bloc
 uint8_t mk_tx_priority(uint8_t tx_class) {
   return (uint8_t)(MK_TX_PRIORITY_BASE + (tx_class <= MK_TX_MEMBER ? tx_class : MK_TX_MEMBER));
 }
+
+/* ---- Ceiling copies ---- */
+
+void mk_ceil_key(uint8_t key[MK_KEY_LEN]) {
+  memset(key, 0, MK_KEY_LEN);
+  key[0] = MK_CEIL_CLASS;
+}
+
+size_t mk_ceil_encode(const struct mk_ceil *c, uint8_t *out, size_t cap) {
+  size_t n = 5 + (size_t)c->n * 7;
+  if (c->n > MK_CEIL_MAX || n > cap) return 0;
+  put32(out, c->time);
+  out[4] = c->n;
+  for (int i = 0; i < c->n; i++) {
+    uint8_t *p = out + 5 + i * 7;
+    p[0] = c->e[i].slot;
+    p[1] = (uint8_t)c->e[i].epoch;
+    p[2] = (uint8_t)(c->e[i].epoch >> 8);
+    put32(p + 3, c->e[i].send);
+  }
+  return n;
+}
+
+int mk_ceil_decode(const uint8_t *v, size_t len, struct mk_ceil *c) {
+  if (len < 5 || v[4] > MK_CEIL_MAX || len != 5 + (size_t)v[4] * 7) return 0;
+  c->time = get32(v);
+  c->n = v[4];
+  for (int i = 0; i < c->n; i++) {
+    const uint8_t *p = v + 5 + i * 7;
+    c->e[i].slot = p[0];
+    c->e[i].epoch = (uint16_t)(p[1] | p[2] << 8);
+    c->e[i].send = get32(p + 3);
+  }
+  return 1;
+}
+
+uint32_t mk_ceil_send(const struct mk_ceil *c, uint8_t slot, uint16_t epoch) {
+  for (int i = 0; i < c->n; i++) {
+    if (c->e[i].slot == slot) return c->e[i].epoch == epoch ? c->e[i].send : 0;
+  }
+  return 0;
+}
+
+int mk_ceil_raise(struct mk_ceil *c, uint32_t time_s, int has_send, uint8_t slot, uint16_t epoch, uint32_t send) {
+  int changed = 0;
+  if (time_s > c->time) {
+    c->time = time_s;
+    changed = 1;
+  }
+  if (!has_send) return changed;
+  for (int i = 0; i < c->n; i++) {
+    if (c->e[i].slot != slot) continue;
+    if (c->e[i].epoch != epoch) {
+      c->e[i].epoch = epoch;
+      c->e[i].send = send;
+      return 1;
+    }
+    if (send > c->e[i].send) {
+      c->e[i].send = send;
+      return 1;
+    }
+    return changed;
+  }
+  if (c->n >= MK_CEIL_MAX) return -1;
+  c->e[c->n].slot = slot;
+  c->e[c->n].epoch = epoch;
+  c->e[c->n].send = send;
+  c->n++;
+  return 1;
+}

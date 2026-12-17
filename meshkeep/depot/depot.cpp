@@ -319,26 +319,18 @@ static bool rec_put(const uint8_t key[MK_KEY_LEN], const uint8_t *value, size_t 
 
 // ---- Ceiling copies (microSD) ----
 // A card can lose a run of trailing synced records, so the core saves each
-// ceiling raise here first, in a keyed record in internal flash (depot-store.md,
-// Writing). The core never sees these records: class CEIL_CLASS is the
-// firmware's own and is skipped at restore. Key: class, kind (0 time, 1 send),
-// slot, epoch (LE), zeros. Value: the ceiling, 4 bytes LE.
+// ceiling raise here first, in one keyed record in internal flash
+// (depot-store.md, Writing; the record layout is glue.h). The core never
+// sees it: class MK_CEIL_CLASS is the firmware's own and is skipped at restore.
 #if defined(MESHKEEP_STORE_SD)
-static const uint8_t CEIL_CLASS = 0xC0;
 static mk_ceiling_ops ceil_ops;
 
-static void ceil_key(uint8_t kind, uint8_t slot, uint16_t epoch, uint8_t key[MK_KEY_LEN]) {
-  memset(key, 0, MK_KEY_LEN);
-  key[0] = CEIL_CLASS;
-  key[1] = kind;
-  key[2] = slot;
-  key[3] = (uint8_t)epoch;
-  key[4] = (uint8_t)(epoch >> 8);
-}
-
-static uint32_t ceil_get(const uint8_t key[MK_KEY_LEN]) {
+static bool ceil_load(mk_ceil *c) {
+  memset(c, 0, sizeof *c);
+  uint8_t key[MK_KEY_LEN];
+  mk_ceil_key(key);
   rec_entry *e = rec_find(key, false);
-  if (e == NULL) return 0;
+  if (e == NULL) return true;
   char path[48];
   rec_path(key, e->slot, path, sizeof path);
   size_t n = 0;
@@ -346,40 +338,38 @@ static uint32_t ceil_get(const uint8_t key[MK_KEY_LEN]) {
   uint8_t k[MK_KEY_LEN];
   const uint8_t *v;
   size_t len;
-  if (!fs_read(path, file_buf, sizeof file_buf, &n) || !mk_rec_decode(file_buf, n, &seq, k, &v, &len) || len != 4) return 0;
-  return (uint32_t)v[0] | (uint32_t)v[1] << 8 | (uint32_t)v[2] << 16 | (uint32_t)v[3] << 24;
-}
-
-static bool ceil_put(const uint8_t key[MK_KEY_LEN], uint32_t value) {
-  if (value <= ceil_get(key)) return true;  // only ever the highest
-  uint8_t v[4] = {(uint8_t)value, (uint8_t)(value >> 8), (uint8_t)(value >> 16), (uint8_t)(value >> 24)};
-  return rec_put(key, v, sizeof v);
+  if (!fs_read(path, file_buf, sizeof file_buf, &n) || !mk_rec_decode(file_buf, n, &seq, k, &v, &len) ||
+      !mk_ceil_decode(v, len, c)) {
+    Serial.println("meshkeep: ceiling record unreadable");
+    memset(c, 0, sizeof *c);
+    return false;
+  }
+  return true;
 }
 
 static uint32_t on_ceil_time(void *) {
-  uint8_t key[MK_KEY_LEN];
-  ceil_key(0, 0, 0, key);
-  return ceil_get(key);
+  mk_ceil c;
+  ceil_load(&c);
+  return c.time;
 }
 
 static uint32_t on_ceil_send(void *, uint8_t slot, uint16_t epoch) {
-  uint8_t key[MK_KEY_LEN];
-  ceil_key(1, slot, epoch, key);
-  return ceil_get(key);
+  mk_ceil c;
+  ceil_load(&c);
+  return mk_ceil_send(&c, slot, epoch);
 }
 
 static int32_t on_ceil_save(void *, uint32_t time_s, uint8_t has_send, uint8_t slot, uint16_t epoch, uint32_t send) {
-  uint8_t key[MK_KEY_LEN];
-  ceil_key(0, 0, 0, key);
-  if (!ceil_put(key, time_s)) return -1;
-  if (has_send) {
-    ceil_key(1, slot, epoch, key);
-    if (!ceil_put(key, send)) return -1;
-  }
-  return 0;
+  mk_ceil c;
+  ceil_load(&c);  // an unreadable record starts afresh: the card copy still stands
+  int r = mk_ceil_raise(&c, time_s, has_send != 0, slot, epoch, send);
+  if (r < 0) return -1;
+  if (r == 0) return 0;
+  uint8_t v[MK_CEIL_VALUE_MAX], key[MK_KEY_LEN];
+  size_t n = mk_ceil_encode(&c, v, sizeof v);
+  mk_ceil_key(key);
+  return n > 0 && rec_put(key, v, n) ? 0 : -1;
 }
-#else
-static const uint8_t CEIL_CLASS = 0xC0;
 #endif
 
 // Loads every record file into the table, newest copy of each key.
@@ -423,7 +413,7 @@ static void rec_restore() {
     const uint8_t *v;
     size_t len;
     if (!fs_read(path, file_buf, sizeof file_buf, &n) || !mk_rec_decode(file_buf, n, &seq, key, &v, &len)) continue;
-    if (key[0] == CEIL_CLASS) continue;  // the firmware's own, not the core's
+    if (key[0] == MK_CEIL_CLASS) continue;  // the firmware's own, not the core's
     int32_t r = mk_restore(core, key, v, len);
     // A newer record is kept for the firmware that wrote it; mk_start then
     // refuses and says so.
@@ -435,12 +425,12 @@ static void rec_restore() {
 static bool rec_wipe() {
   bool ok = true;
   for (int i = 0; i < MAX_RECORDS; i++) {
-    if (recs[i].used && ((recs[i].key[0] >= 4 && recs[i].key[0] <= 7) || recs[i].key[0] == CEIL_CLASS)) ok = rec_put(recs[i].key, NULL, 0) && ok;
+    if (recs[i].used && ((recs[i].key[0] >= 4 && recs[i].key[0] <= 7) || recs[i].key[0] == MK_CEIL_CLASS)) ok = rec_put(recs[i].key, NULL, 0) && ok;
   }
   // Strays the table did not hold, such as an older slot.
   fs_each([](const char *name) {
     int cls = mk_rec_name_class(name);
-    if ((cls < 4 || cls > 7) && cls != CEIL_CLASS) return;
+    if ((cls < 4 || cls > 7) && cls != MK_CEIL_CLASS) return;
     char path[48];
     snprintf(path, sizeof path, "%s/%s", MK_REC_DIR, name);
     fs_remove(path);
