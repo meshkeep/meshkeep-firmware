@@ -45,6 +45,7 @@ static const char MARKER[] = "Meshkeep depot store. Do not edit or defragment.\n
 
 static uint8_t pdrv = 0xFF;
 static uint32_t first_sector;
+static bool located;  // first_sector is valid
 static char desc[48];
 static uint8_t sec[SECTOR];
 
@@ -149,6 +150,7 @@ static bool locate(const char *path, char *why, size_t why_len) {
       fail(why, why_len, "MESHKEEP.STO sector check failed");
       break;
     }
+    located = true;
     ok = true;
   } while (0);
   f_close(&f);
@@ -171,8 +173,21 @@ bool mk_blockdev_open(mk_storage_ops *ops, char *why, size_t why_len) {
   char path[20];
   snprintf(path, sizeof path, "%u:/MESHKEEP.STO", (unsigned)pdrv);
   FILINFO info;
-  if (f_stat(path, &info) == FR_NO_FILE && !create(path, why, why_len)) return false;
+  bool created = false;
+  if (f_stat(path, &info) == FR_NO_FILE) {
+    if (!create(path, why, why_len)) return false;
+    created = true;
+  }
   if (!locate(path, why, why_len)) return false;
+  if (created) {
+    // New clusters keep whatever the card held, which could include
+    // segments of an earlier MESHKEEP.STO. Blank every block's header;
+    // block 0 holds the marker, which is not a header either.
+    memset(sec, 0xFF, sizeof sec);
+    for (uint32_t b = 1; b < STORE_BYTES / BLOCK; b++) {
+      if (!sd_write_raw(pdrv, sec, first_sector + b * (BLOCK / SECTOR))) return fail(why, why_len, "cannot write MESHKEEP.STO");
+    }
+  }
   ops->ctx = NULL;
   ops->block_size = BLOCK;
   ops->block_count = STORE_BYTES / BLOCK;
@@ -184,6 +199,15 @@ bool mk_blockdev_open(mk_storage_ops *ops, char *why, size_t why_len) {
   ops->blank = sd_blank;
   snprintf(desc, sizeof desc, "microSD MESHKEEP.STO %u MB", (unsigned)MESHKEEP_SD_STORE_MB);
   return true;
+}
+
+int32_t mk_blockdev_wipe(void) {
+  if (!located) return -1;
+  memset(sec, 0xFF, sizeof sec);
+  for (uint32_t b = 0; b < STORE_BYTES / BLOCK; b++) {
+    if (!sd_write_raw(pdrv, sec, first_sector + b * (BLOCK / SECTOR))) return -1;
+  }
+  return sd_sync(NULL);
 }
 
 const char *mk_blockdev_describe(void) {

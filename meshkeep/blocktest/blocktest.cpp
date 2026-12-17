@@ -6,6 +6,7 @@
 //   info    device and geometry
 //   write   erase the last block, write the pattern, sync
 //   read    read the last block back and check the pattern
+//   wipe    the DEPOT_RESET wipe of the whole device; read then finds no pattern
 #include <Arduino.h>
 #include <string.h>
 #include <target.h>
@@ -91,14 +92,18 @@ static void cmd_read() {
 static void run(const char *cmd) {
   if (strcmp(cmd, "info") == 0) {
     cmd_info();
-  } else if (!dev_ok && (strcmp(cmd, "write") == 0 || strcmp(cmd, "read") == 0)) {
+  } else if (!dev_ok && (strcmp(cmd, "write") == 0 || strcmp(cmd, "read") == 0 || strcmp(cmd, "wipe") == 0)) {
     Serial.println("store: none");
   } else if (strcmp(cmd, "write") == 0) {
     cmd_write();
   } else if (strcmp(cmd, "read") == 0) {
     cmd_read();
+  } else if (strcmp(cmd, "wipe") == 0) {
+    unsigned long t = millis();
+    int32_t r = mk_blockdev_wipe();
+    Serial.printf("wipe: %s in %lu ms\r\n", r == 0 ? "done" : "failed", millis() - t);
   } else if (cmd[0] != 0) {
-    Serial.println("commands: info, write, read");
+    Serial.println("commands: info, write, read, wipe");
   }
 }
 

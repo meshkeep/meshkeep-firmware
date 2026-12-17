@@ -33,3 +33,7 @@ What the Meshkeep core adds to each board's image, from the `core` job of the `m
 - RaptorQ is not linked: `meshkeep-ffi` has no `raptorq` feature yet, and the design keeps it off firmware until ADR 0019's conditions are met. The RaptorQ figures above are from the #34 spike, not this build.
 - No image was run on a board. Heap budgets, reserves (64 KB on ESP32, 16 KB on nRF52 in the probe) and stack use are open parameters for the bench.
 - A depot's RAM log must be at least five 4 KB segments (core `MIN_SEGMENT_BYTES` and reserve), and the core clamps it to a quarter of `heap_budget`, so a depot needs a budget of at least 80 KB even though the probe's depot holds about 5 KB.
+
+## Depot boards
+
+The T1000-E has no depot build for now: its flash chip's IO3 shares a pin with the LR1110's interrupt line, which can hold the chip in HOLD or RESET while the radio runs. It needs a check on hardware with the radio up (meshkeep-spec#71, [depot/README.md](depot/README.md#pins)). Its `mk_probe_` rows above measure the core only.

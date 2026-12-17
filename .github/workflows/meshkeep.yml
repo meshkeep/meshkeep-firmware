@@ -147,7 +147,6 @@ jobs:
           - mk_blocktest_LilyGo_T3S3_sx1262
           - mk_blocktest_T_Beam_S3_Supreme_SX1262
           - mk_blocktest_RAK_4631
-          - mk_blocktest_t1000e
     steps:
       - uses: actions/checkout@v6
         with:

@@ -3,7 +3,10 @@
 // RAK4631, the on-board chip on a T1000-E. The chip is identified by its JEDEC
 // ID and the whole chip is the device: 4 KB blocks (sector erase), program
 // unit 4. Single-line read and page program only, so IO2 and IO3 may be left
-// unconnected and the chip's quad-enable bit is never touched.
+// unconnected and the chip's quad-enable bit is never touched. With quad
+// enable off, IO3 is the chip's HOLD# or RESET# line, so it must not share a
+// pin with anything that drives it low (why the T1000-E, whose IO3 meets the
+// LR1110's DIO1, has no store build until checked on hardware).
 //
 // Pins: MESHKEEP_QSPI_SCK, _CS, _IO0 to _IO3 (-1 for not connected) and
 // MESHKEEP_QSPI_POWER (a pin driven high to power the chip, -1 for none),
@@ -31,6 +34,11 @@
 #endif
 #ifndef MESHKEEP_QSPI_POWER
 #define MESHKEEP_QSPI_POWER -1
+#endif
+// On the RAK4631 the power pin is WB_IO2, the 3V3_S slot rail, which
+// GPS_RAIL_POWER_CONTROL switches off with the GPS.
+#if defined(MESHKEEP_QSPI_POWER_IS_SLOT_RAIL) && defined(GPS_RAIL_POWER_CONTROL)
+#error "GPS_RAIL_POWER_CONTROL would cut the store's power"
 #endif
 
 static const uint32_t BLOCK = 4096;
@@ -208,6 +216,24 @@ bool mk_blockdev_open(mk_storage_ops *ops, char *why, size_t why_len) {
   snprintf(desc, sizeof desc, "QSPI flash %02X%02X%02X %lu KB", id[0], id[1], id[2],
            (unsigned long)(chip_bytes / 1024));
   return true;
+}
+
+int32_t mk_blockdev_wipe(void) {
+  if (chip_bytes == 0) return -1;
+  NRF_QSPI->ERASE.PTR = 0;
+  NRF_QSPI->ERASE.LEN = QSPI_ERASE_LEN_LEN_All;  // chip erase
+  NRF_QSPI->EVENTS_READY = 0;
+  NRF_QSPI->TASKS_ERASESTART = 1;
+  if (!wait_ready()) return -1;
+  // A 2 MB chip erase takes up to about 25 s on common parts.
+  unsigned long start = millis();
+  while (millis() - start < 60000UL) {
+    uint8_t sr = 0xFF;
+    if (!cinstr(0x05, 1, NULL, &sr, false)) return -1;
+    if ((sr & 0x01) == 0) return 0;
+    delay(10);
+  }
+  return -1;
 }
 
 const char *mk_blockdev_describe(void) {

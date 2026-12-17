@@ -57,6 +57,11 @@ bool mk_blockdev_open(mk_storage_ops *ops, char *why, size_t why_len) {
   return true;
 }
 
+int32_t mk_blockdev_wipe(void) {
+  if (part == NULL) return -1;
+  return esp_partition_erase_range(part, 0, part->size) == ESP_OK ? 0 : -1;
+}
+
 const char *mk_blockdev_describe(void) {
   return desc;
 }

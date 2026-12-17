@@ -28,10 +28,11 @@ bool mk_blockdev_open(mk_storage_ops *ops, char *why, size_t why_len);
 /* One line naming the device, such as "flash mkstore 3072 KB". */
 const char *mk_blockdev_describe(void);
 
-/* Makes the first `blocks` blocks unreadable as segments, durably: erase on
- * flash, 0xFF over each block's first program unit on a card, where erase is
- * a no-op. For DEPOT_RESET. Returns 0 or negative. */
-int32_t mk_blockdev_wipe(const mk_storage_ops *ops, uint32_t blocks);
+/* Makes the whole device, not just the blocks presented to the core,
+ * unreadable as segments, durably and in bulk: one partition erase, a QSPI
+ * chip erase, or 0xFF over each block's header on a card (where erase is a
+ * no-op). For DEPOT_RESET. Call after mk_blockdev_open. 0 or negative. */
+int32_t mk_blockdev_wipe(void);
 
 #ifdef __cplusplus
 }
