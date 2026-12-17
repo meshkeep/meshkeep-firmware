@@ -1,34 +1,43 @@
-// Depot firmware main: examples/simple_repeater/main.cpp with the depot role
-// added (meshkeep-spec#72). Repeater behaviour, settings and CLI are
-// upstream's, from examples/simple_repeater/MyMesh.cpp. Differences:
-//
-// - DepotMesh feeds received packets to the core and queues its packets.
-// - The serial loop also reads Meshkeep frames: a '<' as the first byte of a
-//   line starts one (wire format section 8). A CLI line, or on nRF52 a DTR
-//   drop, ends the provisioning session.
-// - "meshkeep status" is answered here.
-// - No power saving: the core's timers run from the loop.
-// - No Ethernet CLI.
-#include <Arduino.h>  // needed for PlatformIO
+// Meshkeep depot (meshkeep-spec#72): a copy of examples/simple_repeater/main.cpp
+// with the depot role added. Every change is marked "Meshkeep:"; keep the
+// rest identical to upstream (meshkeep/UPSTREAM.md, taking a release).
+#include <Arduino.h>   // needed for PlatformIO
 #include <Mesh.h>
 
-#include "DepotMesh.h"
-#include "depot.h"
-#include "glue.h"
+#include "DepotMesh.h"  // Meshkeep: MyMesh plus the depot hooks
+#include "depot.h"      // Meshkeep
+#include "glue.h"       // Meshkeep
+
+#ifdef ETHERNET_ENABLED
+  #define ETHERNET_CLI_BANNER "MeshCore Repeater CLI"
+  #include <helpers/nrf52/EthernetCLI.h>
+#endif
 
 StdRNG fast_rng;
 SimpleMeshTables tables;
 
-DepotMesh the_mesh(board, radio_driver, *new ArduinoMillis(), fast_rng, rtc_clock, tables);
+DepotMesh the_mesh(board, radio_driver, *new ArduinoMillis(), fast_rng, rtc_clock, tables);  // Meshkeep
 
 void halt() {
-  while (1);
+  while (1) ;
 }
 
 static char command[160];
-static mk_frame_reader frames;
-#if defined(NRF52_PLATFORM)
-static bool dtr_was;
+static mk_frame_reader mk_frames;  // Meshkeep: '<' frames beside the CLI
+#if defined(NRF52_PLATFORM) || (defined(ARDUINO_USB_MODE) && ARDUINO_USB_MODE == 1 && ARDUINO_USB_CDC_ON_BOOT)
+#define MK_USB_LINK 1
+static bool mk_link_was;  // Meshkeep: DTR (nRF52) or host connected (ESP32-S3 native USB)
+#endif
+#ifdef ETHERNET_ENABLED
+static char ethernet_command[160];
+#endif
+
+// For power saving
+unsigned long POWERSAVING_FIRSTSLEEP_SECS = 120; // The first sleep (if enabled) from boot
+
+#if defined(PIN_USER_BTN) && defined(_SEEED_SENSECAP_SOLAR_H_)
+static unsigned long userBtnDownAt = 0;
+#define USER_BTN_HOLD_OFF_MILLIS 1500
 #endif
 
 void setup() {
@@ -39,6 +48,12 @@ void setup() {
 
 #ifdef HAS_EXTERNAL_WATCHDOG
   external_watchdog.begin();
+#endif
+
+#if defined(MESH_DEBUG) && defined(NRF52_PLATFORM)
+  // give some extra time for serial to settle so
+  // boot debug messages can be seen on terminal
+  delay(5000);
 #endif
 
 #ifdef DISPLAY_CLASS
@@ -57,8 +72,8 @@ void setup() {
 
   fast_rng.begin(radio_driver.getRngSeed());
 
-  FILESYSTEM *fs;
-#if defined(NRF52_PLATFORM)
+  FILESYSTEM* fs;
+#if defined(NRF52_PLATFORM) || defined(STM32_PLATFORM)
   InternalFS.begin();
   fs = &InternalFS;
   IdentityStore store(InternalFS, "");
@@ -66,38 +81,48 @@ void setup() {
   SPIFFS.begin(true);
   fs = &SPIFFS;
   IdentityStore store(SPIFFS, "/identity");
+#elif defined(RP2040_PLATFORM)
+  LittleFS.begin();
+  fs = &LittleFS;
+  IdentityStore store(LittleFS, "/identity");
+  store.begin();
 #else
-#error "Meshkeep depot: ESP32 and nRF52 only"
+  #error "need to define filesystem"
 #endif
   if (!store.load("_main", the_mesh.self_id)) {
     MESH_DEBUG_PRINTLN("Generating new keypair");
-    the_mesh.self_id = radio_new_identity();  // create new random identity
+    the_mesh.self_id = radio_new_identity();   // create new random identity
     int count = 0;
     while (count < 10 && (the_mesh.self_id.pub_key[0] == 0x00 || the_mesh.self_id.pub_key[0] == 0xFF)) {  // reserved id hashes
-      the_mesh.self_id = radio_new_identity();
-      count++;
+      the_mesh.self_id = radio_new_identity(); count++;
     }
     store.save("_main", the_mesh.self_id);
   }
 
   Serial.print("Repeater ID: ");
-  mesh::Utils::printHex(Serial, the_mesh.self_id.pub_key, PUB_KEY_SIZE);
-  Serial.println();
+  mesh::Utils::printHex(Serial, the_mesh.self_id.pub_key, PUB_KEY_SIZE); Serial.println();
 
   command[0] = 0;
-  mk_frame_reset(&frames);
+#ifdef ETHERNET_ENABLED
+  ethernet_command[0] = 0;
+#endif
 
   sensors.begin();
 
   the_mesh.begin(fs);
 
-  mk_depot_begin(the_mesh.self_id.pub_key);
+  mk_frame_reset(&mk_frames);                // Meshkeep
+  mk_depot_begin(the_mesh.self_id.pub_key);  // Meshkeep
 
 #ifdef DISPLAY_CLASS
-  ui_task.begin(the_mesh.getNodePrefs(), FIRMWARE_BUILD_DATE, FIRMWARE_VERSION, "< Depot >");
+  ui_task.begin(the_mesh.getNodePrefs(), FIRMWARE_BUILD_DATE, FIRMWARE_VERSION, "< Repeater >");
 #endif
 
-  // The repeater's own zero-hop advert, as upstream. The depot role sends none.
+#ifdef ETHERNET_ENABLED
+  ethernet_start_task();
+#endif
+
+  // send out initial zero hop Advertisement to the mesh
 #if ENABLE_ADVERT_ON_BOOT == 1
   the_mesh.sendSelfAdvertisement(16000, false);
 #endif
@@ -105,35 +130,34 @@ void setup() {
   board.onBootComplete();
 }
 
-static void run_line() {
-  Serial.print('\n');
-  mk_depot_session_end();  // a CLI line ends the Meshkeep session on this port
-  if (mk_depot_command(command)) return;
-  char reply[160];
-  reply[0] = 0;
-  the_mesh.handleCommand(0, command, reply);  // NOTE: there is no sender_timestamp via serial!
-  if (reply[0]) {
-    Serial.print("  -> ");
-    Serial.println(reply);
-  }
-}
-
-static void serial_loop() {
+void loop() {
+#ifdef MK_USB_LINK
+  // Meshkeep: the port's link going down ends the provisioning session.
 #if defined(NRF52_PLATFORM)
-  bool dtr = Serial.dtr();
-  if (dtr_was && !dtr) mk_depot_session_end();
-  dtr_was = dtr;
+  bool mk_link = Serial.dtr();
+#else
+  bool mk_link = HWCDC::isConnected();
 #endif
-  mk_frame_expire(&frames, millis());  // a stray '<' goes back to the CLI after 1 s
+  if (mk_link_was && !mk_link) mk_depot_session_end();
+  mk_link_was = mk_link;
+#endif
+  mk_frame_expire(&mk_frames, millis());  // Meshkeep: a stray '<' goes back to the CLI after 1 s
+
+  // Handle Serial CLI
   int len = strlen(command);
-  while (Serial.available() && len < (int)sizeof(command) - 1) {
+  // `command` must stay NUL-terminated within its bounds. If it ever isn't,
+  // strlen() above can return >= sizeof(command) and the loop below would then
+  // index past the buffer, so clamp defensively.
+  if (len >= (int)sizeof(command)) {
+    command[0] = 0;
+    len = 0;
+  }
+  while (Serial.available() && len < sizeof(command)-1) {
     char c = Serial.read();
-    int e = mk_frame_byte(&frames, (uint8_t)c, millis(), len == 0);
-    if (e == MK_FR_FRAME) {
-      mk_depot_frame(frames.frame, frames.len);
-      continue;
-    }
-    if (e != MK_FR_CLI) continue;
+    // Meshkeep: a '<' at the start of a line begins a frame, read without echo.
+    int mk_e = mk_frame_byte(&mk_frames, (uint8_t)c, millis(), len == 0);
+    if (mk_e == MK_FR_FRAME) mk_depot_frame(mk_frames.frame, mk_frames.len);
+    if (mk_e != MK_FR_CLI) continue;
     if (c != '\n') {
       command[len++] = c;
       command[len] = 0;
@@ -141,25 +165,65 @@ static void serial_loop() {
     }
     if (c == '\r') break;
   }
-  if (len == sizeof(command) - 1) {  // buffer full: treat as a completed line
-    command[sizeof(command) - 2] = '\r';
-    command[sizeof(command) - 1] = 0;
+  if (len == sizeof(command)-1) {  // buffer full: treat as a completed line
+    command[sizeof(command)-2] = '\r';  // place end-of-line marker inside the buffer
+    command[sizeof(command)-1] = 0;     // keep the buffer NUL-terminated
   }
+
   if (len > 0 && command[len - 1] == '\r') {  // received complete line
-    command[len - 1] = 0;
-    run_line();
-    command[0] = 0;
+    Serial.print('\n');
+    command[len - 1] = 0;  // replace newline with C string null terminator
+    char reply[160];
+    reply[0] = 0;
+    mk_depot_session_end();  // Meshkeep: a CLI line ends the session on this port
+#ifdef ETHERNET_ENABLED
+    if (!ethernet_handle_command(command, reply)) {
+      the_mesh.handleCommand(0, command, reply);
+    }
+#else
+    if (!mk_depot_command(command))  // Meshkeep: "meshkeep status"
+    the_mesh.handleCommand(0, command, reply);  // NOTE: there is no sender_timestamp via serial!
+#endif
+    if (reply[0]) {
+      Serial.print("  -> "); Serial.println(reply);
+    }
+
+    command[0] = 0;  // reset command buffer
   }
-}
 
-void loop() {
-  serial_loop();
+  board.loop();   // let the board feed its watchdog, run periodic housekeeping
 
-  board.loop();  // let the board feed its watchdog, run periodic housekeeping
+#ifdef ETHERNET_ENABLED
+  ethernet_loop_maintain();
+  if (ethernet_read_line(ethernet_command, sizeof(ethernet_command))) {
+    char reply[160];
+    reply[0] = 0;
+    if (!ethernet_handle_command(ethernet_command, reply)) {
+      the_mesh.handleCommand(0, ethernet_command, reply);
+    }
+    ethernet_send_reply(reply);
+    ethernet_command[0] = 0;
+  }
+#endif
+
+#if defined(PIN_USER_BTN) && defined(_SEEED_SENSECAP_SOLAR_H_) && !defined(DISPLAY_CLASS)
+  // Hold the user button to power off the SenseCAP Solar repeater.
+  int btnState = digitalRead(PIN_USER_BTN);
+  if (btnState == LOW) {
+    if (userBtnDownAt == 0) {
+      userBtnDownAt = millis();
+    } else if ((unsigned long)(millis() - userBtnDownAt) >= USER_BTN_HOLD_OFF_MILLIS) {
+      Serial.println("Powering off...");
+      board.powerOff();  // does not return
+    }
+  } else {
+    userBtnDownAt = 0;
+  }
+#endif
 
   the_mesh.loop();
-  mk_depot_loop();
-  the_mesh.feedDepot();
+  mk_depot_loop();        // Meshkeep
+  the_mesh.feedDepot();   // Meshkeep
   sensors.loop();
 #ifdef DISPLAY_CLASS
   ui_task.loop();
@@ -169,4 +233,13 @@ void loop() {
 #ifdef HAS_EXTERNAL_WATCHDOG
   external_watchdog.loop();
 #endif
+  if (the_mesh.getNodePrefs()->powersaving_enabled && !the_mesh.hasPendingWork()) {
+#if defined(NRF52_PLATFORM)
+    board.sleep(0); // nrf ignores seconds param, sleeps whenever possible
+#else
+    if (the_mesh.millisHasNowPassed(POWERSAVING_FIRSTSLEEP_SECS * 1000)) { // To check if it is time to sleep
+      board.sleep(30); // Sleep. Wake up after a while or when receiving a LoRa packet
+    }
+#endif
+  }
 }

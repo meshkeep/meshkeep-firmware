@@ -82,8 +82,11 @@ uint32_t mk_crc32(const uint8_t *p, size_t n);
 uint32_t mk_blocks_within(uint32_t block_size, uint32_t prog_size, uint32_t block_count, size_t heap_budget);
 
 /* ---- Transmit priorities ----
- * MeshCore's queue sends the lowest number first: 0 is routed traffic, 1 to
- * 3 the node's own floods, a forwarded flood its hop count. Depot packets go
- * at 2 to 5 in transmit order (state-machines.md): statuses and lists,
- * announcements, replays and push batches, push symbols. */
+ * MeshCore's queue sends the lowest number first. Upstream queues routed
+ * traffic at 0, the node's own packets at 0 to 5, and a forwarded flood at
+ * its hop count (at most 63). Depot packets go at 0xF0 plus their class, so
+ * they never pass anything upstream queues, and keep transmit order among
+ * themselves (state-machines.md): statuses and lists, announcements,
+ * replays and push batches, push symbols. */
+#define MK_TX_PRIORITY_BASE 0xF0
 uint8_t mk_tx_priority(uint8_t tx_class);

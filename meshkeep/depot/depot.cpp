@@ -30,24 +30,26 @@ using namespace Adafruit_LittleFS_Namespace;
 #error "Meshkeep depot: no platform glue for this board"
 #endif
 
-// Heap: the budget is what is free when the depot starts, less a reserve for
-// MeshCore, capped per board (meshkeep/platformio.ini). Provisional until
-// measured on the bench.
-#ifndef MESHKEEP_HEAP_CAP
-#error "set MESHKEEP_HEAP_CAP for this board"
-#endif
-#ifndef MESHKEEP_HEAP_RESERVE
-#error "set MESHKEEP_HEAP_RESERVE for this board"
+// Per board (meshkeep/platformio.ini): a fixed heap budget, the reserve
+// MeshCore needs beside it, and a fixed number of store blocks that budget
+// holds. Fixed so the geometry the core sees never changes between boots: a
+// log that shrank past its head would be lost. Provisional until measured on
+// the bench.
+#if !defined(MESHKEEP_HEAP_BUDGET) || !defined(MESHKEEP_HEAP_RESERVE) || !defined(MESHKEEP_STORE_BLOCKS)
+#error "set MESHKEEP_HEAP_BUDGET, MESHKEEP_HEAP_RESERVE and MESHKEEP_STORE_BLOCKS for this board"
 #endif
 
-// The smallest store worth starting: below this the heap is too small.
-static const uint32_t MIN_BLOCKS = 8;
+// DEPOT_RESET in progress: written before the reset is answered, removed
+// once the store is wiped. Found at boot, the wipe is finished first.
+static const char WIPE_FLAG[] = "/mkwipe";
 
 static mk_core *core;
 static bool running;
 static char off_reason[96] = "not started";
 static mk_storage_ops store;
 static uint32_t device_blocks;
+static bool fs_ok;
+static bool store_ok;
 static size_t budget;
 
 // Per channel hash, the last depot state event: 0 running, 1 full, 2 stuck.
@@ -188,6 +190,7 @@ static bool fs_begin() {
   return true;  // the repeater has mounted SPIFFS
 }
 static bool fs_read(const char *path, uint8_t *buf, size_t cap, size_t *n) {
+  if (!rfs.exists(path)) return false;
   fs::File f = rfs.open(path, "r");
   if (!f) return false;
   *n = f.read(buf, cap);
@@ -423,11 +426,28 @@ static void send_frame(const uint8_t *frame, size_t len) {
   Serial.write(frame, len);
 }
 
-static void wipe_and_reboot(const uint8_t *frame, size_t len) {
+// The store and records of the depot role, and the flag.
+static bool finish_wipe() {
   bool ok = rec_wipe();
-  ok = mk_blockdev_wipe(&store, device_blocks) == 0 && ok;
-  if (!ok) Serial.println("meshkeep: reset incomplete, rebooting");
+  if (store_ok) {
+    ok = mk_blockdev_wipe() == 0 && ok;
+  } else {
+    ok = false;  // the flag stays until the device is back
+  }
+  if (ok) fs_remove(WIPE_FLAG);
+  return ok;
+}
+
+// DEPOT_RESET: the flag and the record deletions are durable before the
+// answer; the bulk erase follows, and a power cut during it is finished at
+// the next boot.
+static void wipe_and_reboot(const uint8_t *frame, size_t len) {
+  static const uint8_t flag = 1;
+  if (!fs_ok || !fs_write(WIPE_FLAG, &flag, 1)) Serial.println("meshkeep: reset flag not written");
+  rec_wipe();
   send_frame(frame, len);
+  Serial.flush();
+  if (!finish_wipe()) Serial.println("meshkeep: reset incomplete, finishing at boot");
   delay(100);
   reboot_now();
 }
@@ -448,25 +468,43 @@ static void drain_replies() {
 
 static bool start_core(const uint8_t own_prefix[4]) {
   char why[96];
-  if (!fs_begin()) {
+  fs_ok = fs_begin();
+  if (!fs_ok) {
     snprintf(off_reason, sizeof off_reason, "record file system did not mount");
     return false;
   }
-  if (!mk_blockdev_open(&store, why, sizeof why)) {
+  rec_load();
+  store_ok = mk_blockdev_open(&store, why, sizeof why);
+  size_t flag_len = 0;
+  uint8_t flag_byte;
+  if (fs_read(WIPE_FLAG, &flag_byte, 1, &flag_len)) {
+    Serial.println("meshkeep: finishing a depot reset");
+    if (!finish_wipe()) {
+      snprintf(off_reason, sizeof off_reason, "depot reset could not finish");
+      return false;
+    }
+  }
+  if (!store_ok) {
     snprintf(off_reason, sizeof off_reason, "store: %s", why);
     return false;
   }
   device_blocks = store.block_count;
-  size_t avail = free_heap();
-  budget = avail > MESHKEEP_HEAP_RESERVE ? avail - MESHKEEP_HEAP_RESERVE : 0;
-  if (budget > MESHKEEP_HEAP_CAP) budget = MESHKEEP_HEAP_CAP;
-  // The core refuses a device whose worst-case index outgrows the budget;
-  // present only the blocks it allows (glue.h).
-  store.block_count = mk_blocks_within(store.block_size, store.prog_size, device_blocks, budget);
-  if (store.block_count < MIN_BLOCKS) {
-    snprintf(off_reason, sizeof off_reason, "heap too small for a store (%u bytes free)", (unsigned)avail);
+  // The core refuses a device whose worst-case index exceeds half its
+  // budget (glue.h); the fixed block count is checked against it here.
+  budget = MESHKEEP_HEAP_BUDGET;
+  if (MESHKEEP_STORE_BLOCKS > device_blocks ||
+      mk_blocks_within(store.block_size, store.prog_size, MESHKEEP_STORE_BLOCKS, budget) < MESHKEEP_STORE_BLOCKS) {
+    snprintf(off_reason, sizeof off_reason, "store geometry does not fit this build (%lu blocks)",
+             (unsigned long)device_blocks);
     return false;
   }
+  size_t avail = free_heap();
+  if (avail < budget + MESHKEEP_HEAP_RESERVE) {
+    snprintf(off_reason, sizeof off_reason, "heap too small: %u free, %u needed", (unsigned)avail,
+             (unsigned)(budget + MESHKEEP_HEAP_RESERVE));
+    return false;
+  }
+  store.block_count = MESHKEEP_STORE_BLOCKS;
   mk_platform p;
   memset(&p, 0, sizeof p);
   p.size = sizeof p;
@@ -484,7 +522,6 @@ static bool start_core(const uint8_t own_prefix[4]) {
     snprintf(off_reason, sizeof off_reason, "core init failed (%ld)", (long)r);
     return false;
   }
-  rec_load();
   rec_restore();
   r = mk_start(core, now_ms());
   if (r != MK_OK) {
@@ -525,8 +562,9 @@ void mk_depot_loop() {
 
 void mk_depot_rx(const uint8_t *raw, int len, float snr, float rssi) {
   if (!running || len <= 0) return;
+  // A stored packet is appended and synced inside this call (durable before
+  // it is announced); events and record writes wait for the loop.
   mk_rx(core, now_ms(), raw, (size_t)len, (int8_t)(snr * 4.0f), (int16_t)rssi);
-  // Outputs and flash writes wait for the loop, outside the receive path.
 }
 
 int mk_depot_poll_tx(uint8_t *buf, size_t cap, size_t *len, uint8_t *tx_class) {
@@ -539,7 +577,36 @@ int mk_depot_poll_tx(uint8_t *buf, size_t cap, size_t *len, uint8_t *tx_class) {
   return r == 1 ? 1 : 0;
 }
 
+// A stopped depot (store or core failed) still takes DEPOT_RESET over USB,
+// the recovery the spec names; every other Meshkeep op is UNKNOWN_OP, as on
+// a radio without the depot role. No session is needed: the core that keeps
+// sessions is not running, and DEPOT_RESET asks no password.
+static const uint8_t CMD_MESHKEEP = 0xD0;
+static const uint8_t RESP_CODE_MESHKEEP = 0x50;
+static const uint8_t OP_DEPOT_RESET = 0x0B;
+enum { ST_OK = 0, ST_BAD_FRAME = 4, ST_UNKNOWN_OP = 5 };
+
+static void stopped_frame(const uint8_t *frame, size_t len) {
+  uint8_t resp[4] = {RESP_CODE_MESHKEEP, len > 1 ? frame[1] : (uint8_t)0, len > 2 ? frame[2] : (uint8_t)0,
+                     ST_UNKNOWN_OP};
+  if (len < 3) {
+    resp[3] = ST_BAD_FRAME;
+  } else if (frame[1] == OP_DEPOT_RESET) {
+    if (len != 7 || memcmp(frame + 3, "WIPE", 4) != 0) {
+      resp[3] = ST_BAD_FRAME;
+    } else {
+      resp[3] = ST_OK;
+      wipe_and_reboot(resp, sizeof resp);  // does not return
+    }
+  }
+  send_frame(resp, sizeof resp);
+}
+
 void mk_depot_frame(const uint8_t *frame, size_t len) {
+  if (!running && len > 0 && frame[0] == CMD_MESHKEEP) {
+    stopped_frame(frame, len);
+    return;
+  }
   int32_t r = running ? mk_proto_rx(core, now_ms(), MK_TRANSPORT_SERIAL, 0, frame, len) : 0;
   if (r == 1) {
     drain_outputs();

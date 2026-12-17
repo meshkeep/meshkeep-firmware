@@ -165,11 +165,5 @@ uint32_t mk_blocks_within(uint32_t block_size, uint32_t prog_size, uint32_t bloc
 /* ---- Transmit priorities ---- */
 
 uint8_t mk_tx_priority(uint8_t tx_class) {
-  switch (tx_class) {
-    case MK_TX_STATUS_OR_CHECK: return 2;
-    case MK_TX_ANNOUNCE: return 3;
-    case MK_TX_REPLAY: return 4;
-    case MK_TX_PUSH_SYMBOL: return 5;
-    default: return 1; /* MK_TX_MEMBER: the node's own messages */
-  }
+  return (uint8_t)(MK_TX_PRIORITY_BASE + (tx_class <= MK_TX_MEMBER ? tx_class : MK_TX_MEMBER));
 }

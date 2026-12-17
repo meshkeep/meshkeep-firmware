@@ -79,7 +79,6 @@ jobs:
           - { base: mk_base_LilyGo_T3S3_sx1262_companion_radio_wifi, env: mk_probe_LilyGo_T3S3_sx1262_companion_radio_wifi, rust: esp32s3 }
           # Depot firmware (meshkeep/depot) against the repeater it is built on.
           - { base: RAK_4631_repeater, env: mk_depot_RAK_4631, rust: nrf52 }
-          - { base: t1000e_repeater, env: mk_depot_t1000e, rust: nrf52 }
           - { base: Heltec_v3_repeater, env: mk_depot_Heltec_v3, rust: esp32s3 }
           - { base: heltec_v4_repeater, env: mk_depot_heltec_v4, rust: esp32s3 }
           - { base: LilyGo_T3S3_sx1262_repeater, env: mk_depot_LilyGo_T3S3_sx1262, rust: esp32s3 }

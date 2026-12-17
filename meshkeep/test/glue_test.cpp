@@ -127,13 +127,19 @@ static void test_budget() {
   // 64 KB card blocks, 512-byte sectors: 126 a segment, 568 bytes each.
   CHECK(mk_blocks_within(65536, 512, 256, 384 * 1024) == 256);
   CHECK(mk_blocks_within(65536, 512, 256, 4 * 568 * 100 / 2) == 100);
+  // The fixed per-board figures in meshkeep/platformio.ini fit their budgets.
+  CHECK(mk_blocks_within(4096, 4, 768, 131072) >= 96);     // Heltec V3
+  CHECK(mk_blocks_within(4096, 4, 768, 1048576) >= 768);   // Heltec V4
+  CHECK(mk_blocks_within(65536, 512, 256, 393216) >= 256); // LilyGo T3-S3
+  CHECK(mk_blocks_within(4096, 4, 512, 114688) >= 80);     // RAK4631, 2 MB chip
 }
 
 static void test_priorities() {
   CHECK(mk_tx_priority(MK_TX_STATUS_OR_CHECK) < mk_tx_priority(MK_TX_ANNOUNCE));
   CHECK(mk_tx_priority(MK_TX_ANNOUNCE) < mk_tx_priority(MK_TX_REPLAY));
   CHECK(mk_tx_priority(MK_TX_REPLAY) < mk_tx_priority(MK_TX_PUSH_SYMBOL));
-  CHECK(mk_tx_priority(MK_TX_STATUS_OR_CHECK) > 0);  // routed traffic stays first
+  CHECK(mk_tx_priority(MK_TX_STATUS_OR_CHECK) > 63);  // after any forwarded flood (hop count)
+  CHECK(mk_tx_priority(MK_TX_MEMBER) < 0xFF);         // the queue's search starts at 0xFF
 }
 
 int main() {
