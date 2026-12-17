@@ -10,6 +10,7 @@
 #include <bootloader_random.h>
 #include <esp_heap_caps.h>
 #include <esp_mac.h>
+#include <esp_netif.h>
 #include <esp_system.h>
 #include <helpers/ui/DisplayDriver.h>
 #include <lwip/sockets.h>
@@ -95,6 +96,19 @@ static void load_pwd() {
 
 // ---- Access point ----
 
+// The AP has no route out and no DNS. Offer neither, so a phone keeps its
+// internet on mobile data and uses the AP for 192.168.4.0/24 only.
+static bool ap_dhcp_local_only() {
+  esp_netif_t *netif = esp_netif_get_handle_from_ifkey("WIFI_AP_DEF");
+  if (netif == NULL) return false;
+  uint8_t off = 0;  // clears OFFER_ROUTER / OFFER_DNS
+  esp_netif_dhcps_stop(netif);
+  bool ok = esp_netif_dhcps_option(netif, ESP_NETIF_OP_SET, ESP_NETIF_ROUTER_SOLICITATION_ADDRESS, &off, sizeof off) ==
+                ESP_OK &&
+            esp_netif_dhcps_option(netif, ESP_NETIF_OP_SET, ESP_NETIF_DOMAIN_NAME_SERVER, &off, sizeof off) == ESP_OK;
+  return esp_netif_dhcps_start(netif) == ESP_OK && ok;
+}
+
 static bool ap_start() {
   size_t free_internal = heap_caps_get_free_size(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
   if (!mkw_ap_heap_ok(free_internal, heap_reserve)) {
@@ -109,6 +123,7 @@ static bool ap_start() {
   // channel instead.
   bool ok = WiFi.softAP(ssid, pwd, ch, 0, AP_MAX_STATIONS) &&
             WiFi.softAPConfig(IPAddress(192, 168, 4, 1), IPAddress(192, 168, 4, 1), IPAddress(255, 255, 255, 0));
+  if (ok) ok = ap_dhcp_local_only();
   if (!ok) {
     WiFi.softAPdisconnect(true);
     Serial.println("meshkeep: access point did not start");
