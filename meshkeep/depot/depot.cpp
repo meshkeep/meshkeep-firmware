@@ -178,8 +178,9 @@ static size_t free_heap() {
 
 // ---- Records ----
 // Keyed records as files under /mk, two slots each (glue.h). SPIFFS on
-// ESP32; on nRF52 upstream's ExtraFS region, never InternalFS (core
-// interface, how the fork uses it).
+// ESP32; on nRF52 a 32 KB LittleFS at 0xE5000, inside upstream's ExtraFS
+// region and outside the app (meshkeep/boards/*_mkrecords.ld), never
+// InternalFS (core interface, how the fork uses it).
 
 #if defined(ESP32)
 static fs::FS &rfs = SPIFFS;
@@ -216,14 +217,14 @@ template <typename F> static void fs_each(F fn) {
   }
 }
 #else
-static CustomLFS ExtraFS(0xD4000, 0x19000, 128);
+static CustomLFS RecordFS(0xE5000, 0x8000, 128);  // 128-byte LittleFS blocks, as upstream's ExtraFS
 static bool fs_begin() {
-  if (!ExtraFS.begin()) return false;
-  if (!ExtraFS.exists(MK_REC_DIR)) ExtraFS.mkdir(MK_REC_DIR);
+  if (!RecordFS.begin()) return false;
+  if (!RecordFS.exists(MK_REC_DIR)) RecordFS.mkdir(MK_REC_DIR);
   return true;
 }
 static bool fs_read(const char *path, uint8_t *buf, size_t cap, size_t *n) {
-  File f = ExtraFS.open(path, FILE_O_READ);
+  File f = RecordFS.open(path, FILE_O_READ);
   if (!f) return false;
   *n = f.read(buf, cap);
   bool whole = f.available() == 0;
@@ -231,18 +232,18 @@ static bool fs_read(const char *path, uint8_t *buf, size_t cap, size_t *n) {
   return whole;
 }
 static bool fs_write(const char *path, const uint8_t *p, size_t n) {
-  ExtraFS.remove(path);  // FILE_O_WRITE appends
-  File f = ExtraFS.open(path, FILE_O_WRITE);
+  RecordFS.remove(path);  // FILE_O_WRITE appends
+  File f = RecordFS.open(path, FILE_O_WRITE);
   if (!f) return false;
   size_t w = f.write(p, n);
   f.close();
   return w == n;
 }
 static bool fs_remove(const char *path) {
-  return !ExtraFS.exists(path) || ExtraFS.remove(path);
+  return !RecordFS.exists(path) || RecordFS.remove(path);
 }
 template <typename F> static void fs_each(F fn) {
-  File dir = ExtraFS.open(MK_REC_DIR, FILE_O_READ);
+  File dir = RecordFS.open(MK_REC_DIR, FILE_O_READ);
   if (!dir) return;
   for (File f = dir.openNextFile(); f; f = dir.openNextFile()) {
     char name[40];
