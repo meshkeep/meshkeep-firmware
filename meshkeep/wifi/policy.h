@@ -120,3 +120,59 @@ uint8_t mkw_netif_classify(uint32_t local, uint32_t ap_ip, uint32_t sta_ip);
 /* The IPv4 address in an IPv4-mapped IPv6 address (::ffff:a.b.c.d), as the
  * stack holds it. 0 if not mapped. */
 uint32_t mkw_v4_mapped(const uint8_t a[16]);
+
+/* ---- Heap ---- */
+
+/* Internal heap the access point and lwIP take once up. Provisional until
+ * the bench measures it. */
+#define MKW_AP_HEAP (48u * 1024)
+
+/* Whether the access point may start: it must leave `reserve` free. */
+bool mkw_ap_heap_ok(size_t free_internal, size_t reserve);
+
+/* ---- CLI before the manager has begun ---- */
+
+enum mkw_route {
+  MKW_ROUTE_PASS = 0,  /* not ours here: pass the line on */
+  MKW_ROUTE_REPLY = 1, /* answer with `error`; nothing else to do */
+  MKW_ROUTE_RUN = 2,   /* the manager carries it out */
+};
+
+/* What to do with a parsed command. Refusals are answered whether or not
+ * the manager has begun, so no ordering lets a secret through. */
+uint8_t mkw_cli_route(uint8_t cmd, bool begun);
+
+/* ---- Display ---- */
+
+#define MKW_SCREEN_MS 20000 /* upstream's display auto-off */
+
+struct mkw_screen {
+  bool lit;
+  uint64_t off_at;
+};
+
+/* The access point started or the button was pressed: show the screen. */
+void mkw_screen_wake(struct mkw_screen *s, uint64_t now);
+
+/* Whether the screen is lit now; it blanks MKW_SCREEN_MS after a wake. */
+bool mkw_screen_tick(struct mkw_screen *s, uint64_t now);
+
+/* ---- Channel ---- */
+
+#define MKW_CHANNEL_SETTLE_MS 2000 /* lets the reply that changed it go out first */
+
+/* 1 to 13, anything else is 1. */
+uint8_t mkw_channel(uint8_t ch);
+
+struct mkw_chan {
+  uint8_t running;
+  bool pending;
+  uint64_t since;
+};
+
+/* The access point started on `ch`. */
+void mkw_chan_start(struct mkw_chan *c, uint8_t ch);
+
+/* The channel the setting asks for now. True once it has differed from the
+ * running one for MKW_CHANNEL_SETTLE_MS: restart the access point. */
+bool mkw_chan_update(struct mkw_chan *c, uint64_t now, uint8_t wanted);

@@ -119,7 +119,7 @@ void setup() {
   ui_task.begin(the_mesh.getNodePrefs(), FIRMWARE_BUILD_DATE, FIRMWARE_VERSION, "< Repeater >");
 #endif
 
-  mkw_begin(MKW_DEPOT, false, mk_depot_wifi_channel);  // Meshkeep: access point on demand
+  mkw_begin(MKW_DEPOT, false, mk_depot_wifi_channel, MESHKEEP_HEAP_RESERVE);  // Meshkeep: access point on demand
 
 #ifdef ETHERNET_ENABLED
   ethernet_start_task();

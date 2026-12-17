@@ -19,9 +19,11 @@ class DisplayDriver;
 
 // At boot. `role` is MKW_DEPOT or MKW_COMPANION; `enabled` is upstream's
 // wifi.enabled (companions). `channel` gives the ESP-NOW channel, read at
-// each start of the access point; NULL means 1. Draws and saves the AP
+// each start of the access point and polled while it is on: a change
+// restarts it. NULL means 1. The access point starts only while it would
+// leave `reserve` bytes of internal heap free. Draws and saves the AP
 // password at first boot.
-void mkw_begin(uint8_t role, bool enabled, uint8_t (*channel)());
+void mkw_begin(uint8_t role, bool enabled, uint8_t (*channel)(), size_t reserve);
 
 // Every pass of the loop: the button, users, and the on-demand rule.
 void mkw_loop();
@@ -47,14 +49,15 @@ bool mkw_rf_on();
 // MKW_NETIF_STA or MKW_NETIF_NONE (meshkeep-spec#197 picks the transport).
 uint8_t mkw_sock_netif(int fd);
 
-// While the access point is on, shows its SSID, password and address and
-// returns true; the caller then leaves the display alone. A long press of
-// the button hands the display back until the next short press or start.
+// While the access point is on, owns the display and returns true; the
+// caller then leaves it alone. Shows the SSID, password and address at each
+// start and short press, and blanks after upstream's timeout. A long press
+// of the button hands the display back until the next short press or start.
 bool mkw_display(DisplayDriver *d);
 
 #else
 
-inline void mkw_begin(uint8_t, bool, uint8_t (*)()) {}
+inline void mkw_begin(uint8_t, bool, uint8_t (*)(), size_t) {}
 inline void mkw_loop() {}
 inline bool mkw_command(const char *, uint8_t, char *, size_t) { return false; }
 inline bool mkw_display(DisplayDriver *) { return false; }

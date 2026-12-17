@@ -54,11 +54,12 @@ The serial port carries both the repeater CLI and Meshkeep frames (wire format s
 
 `meshkeep/wifi` runs the access point the depot web page and the app's WiFi provisioning use ([web interface, WiFi](https://github.com/meshkeep/meshkeep-spec/blob/main/docs/web-interface.md#wifi)). The rules are in `policy.cpp` and `ap_password.cpp`, host-tested by `meshkeep/test/wifi_test.cpp`; `manager.cpp` is the ESP32 side. The HTTP server and the `/mk` WebSocket are meshkeep-spec#197.
 
-- **Access point.** SSID `Meshkeep-XXXX` (last 2 bytes of the AP MAC), WPA2-PSK, `192.168.4.1/24` with DHCP, at most 4 stations, no DNS server, no captive portal. Channel: the depot's ESP-NOW channel, read at each start, else 1. Depots never join a network.
+- **Access point.** SSID `Meshkeep-XXXX` (last 2 bytes of the AP MAC), WPA2-PSK, `192.168.4.1/24` with DHCP, at most 4 stations, no DNS server, no captive portal. Channel: the depot's ESP-NOW channel, else 1; a changed setting restarts the access point 2 s later, after its reply has gone. It starts only if it leaves the board's MeshCore reserve free beside its own 48 KB of internal heap (provisional), and the depot's start check counts those 48 KB too. Depots never join a network.
 - **When it is on.** 10 minutes after boot; a short press of GPIO 0 starts the window or restarts it (a longer window set by the CLI is kept); `wifi on [minutes]` (1 to 60, default 10) and `wifi off`. Past the window it stays on while a station is associated or a WebSocket is open, and goes off 2 minutes after the last one goes.
 - **Password.** 10 characters from `23456789abcdefghjkmnpqrstuvwxyz`, drawn at first boot with the TRNG and kept in NVS (namespace `mkwifi`). `get wifi.ap.pwd`; `set wifi.ap.pwd <8 to 63 printable>`; `set wifi.ap.pwd` draws a new one. A change restarts the access point.
 - **Where commands work.** The serial CLI takes all four. Repeater remote admin over LoRa takes `wifi on` and `wifi off` and refuses the password commands, as do upstream's WiFi TCP server and the WebSocket on companions (`mkw_command` with the link the line came from).
-- **Display.** While the access point is on, the screen shows the SSID, password and `http://192.168.4.1` in place of the repeater's. A long press hands the screen back to the repeater (keep holding to power off); a short press brings it back.
+- **Display.** While the access point is on, the screen shows the SSID, password and `http://192.168.4.1` in place of the repeater's, and blanks after 20 s as upstream's does; a short press shows it again. A long press hands the screen back to the repeater (keep holding to power off).
+- **Refusal first.** Secret commands over an untrusted link are refused even before the manager starts. During upstream's `region load`, a `wifi` line goes to the WiFi manager, not into the region map, as `meshkeep` lines do.
 
 ## Store devices
 
