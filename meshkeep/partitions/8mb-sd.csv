@@ -1,0 +1,7 @@
+# Meshkeep table for 8 MB ESP32-S3 boards whose depot store is on microSD
+# (T-Beam Supreme): one app slot, no OTA, no store partition.
+# Name,     Type, SubType,  Offset,   Size
+nvs,        data, nvs,      0x9000,   0x5000
+app,        app,  factory,  0x10000,  0x6F0000
+spiffs,     data, spiffs,   0x700000, 0xF0000
+coredump,   data, coredump, 0x7F0000, 0x10000

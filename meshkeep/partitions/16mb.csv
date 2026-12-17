@@ -1,0 +1,9 @@
+# Meshkeep table for 16 MB ESP32-S3 boards with the depot store in flash
+# (Heltec V4): one app slot, no OTA, 3 MB store partition read by the core
+# through meshkeep/depot/blockdev_flash.cpp.
+# Name,     Type, SubType,  Offset,   Size
+nvs,        data, nvs,      0x9000,   0x5000
+app,        app,  factory,  0x10000,  0x7F0000
+mkstore,    data, 0x40,     0x800000, 0x300000
+spiffs,     data, spiffs,   0xB00000, 0x4F0000
+coredump,   data, coredump, 0xFF0000, 0x10000
