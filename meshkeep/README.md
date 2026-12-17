@@ -19,4 +19,4 @@ Each `mk_probe_` env is an upstream env plus the core and a boot probe (`meshkee
 
 ## Depot
 
-The depot store's block devices, partition tables and the store self-test are in [depot/README.md](depot/README.md).
+The depot role (`mk_depot_` envs), the store block devices, partition tables and the store self-test are in [depot/README.md](depot/README.md).

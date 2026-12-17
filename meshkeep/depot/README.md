@@ -1,6 +1,54 @@
 # Depot
 
-Firmware side of the Meshkeep depot: the store's block device for each board (this file), and the depot role built on the repeater.
+Firmware side of the Meshkeep depot: the depot role built on the repeater, and the store's block device for each board.
+
+## Depot role
+
+`mk_depot_<board>` envs in `meshkeep/platformio.ini` build the depot: upstream's repeater (`examples/simple_repeater/MyMesh.cpp`, unchanged) with the core linked and the board's store device. A depot is also the site's repeater; repeating stays under the repeater's own settings.
+
+| Env | Board | Store |
+|---|---|---|
+| `mk_depot_Heltec_v3` | Heltec V3 | flash `mkstore` |
+| `mk_depot_heltec_v4` | Heltec V4 | flash `mkstore` |
+| `mk_depot_LilyGo_T3S3_sx1262` | LilyGo T3-S3 | microSD |
+| `mk_depot_RAK_4631` | RAK4631 with RAK15001 | QSPI NOR |
+
+The T1000-E has no depot build yet: see [pins](#pins).
+
+```
+pio run -c meshkeep/platformio.ini -e mk_depot_RAK_4631
+```
+
+- **`main.cpp`** is a copy of upstream's repeater `main.cpp` with every change marked `Meshkeep:`, kept in step with upstream at each merge ([UPSTREAM.md](../UPSTREAM.md)). The repeater's power saving is forced off (a marked change in `main.cpp`): its sleep would hold up the core's timers. The `powersaving` setting is still accepted and stored, but has no effect in a depot.
+- **Receive.** `DepotMesh` overrides `logRxRaw`, which MeshCore calls with every decoded frame, and passes it to `mk_rx`. A stored packet is appended and synced inside that call; events and record writes wait for the loop.
+- **Transmit.** When MeshCore's queue has nothing due and no depot packet is waiting, `DepotMesh::feedDepot` takes one packet from `mk_poll_tx`, marks it seen and queues it with no delay at 0xF0 plus its class: statuses and lists, announcements, replays and push batches, push symbols. MeshCore sends the lowest first, and upstream queues nothing above 63 (a forwarded flood's hop count), so everything the repeater sends goes ahead of depot packets. The airtime factor is the repeater's.
+- **Time.** `millis()` extended to 64 bits; no wall clock. The core keeps running time in the log itself.
+- **Records** are files under `/mk`, two slots per key with a sequence number and CRC, so a power cut mid-write keeps the old copy: SPIFFS on ESP32; on nRF52 a 32 KB LittleFS at 0xE5000, the top of upstream's ExtraFS region, never InternalFS. The nRF52 depot envs link with `meshkeep/boards/*_mkrecords.ld`, which end the app at 0xE5000: upstream's `_extrafs` scripts, which keep 100 KB for ExtraFS, leave the RAK4631 depot 2.5 KB short of flash.
+- **Randomness.** ESP32: `esp_fill_random` with the bootloader entropy source on before `mk_init` and around every later draw, then off, since battery sense shares the ADC (meshkeep-spec#228). nRF52: the SoftDevice's RNG, or the RNG peripheral with bias correction before the SoftDevice is up.
+- **No adverts** from the depot role. The repeater's own adverts are unchanged.
+
+### Heap and store size
+
+Each board has a fixed heap budget and a fixed number of store blocks (`MESHKEEP_HEAP_BUDGET`, `MESHKEEP_STORE_BLOCKS`), so the geometry the core sees never changes between boots: a log that shrank past its head would be lost. The core refuses a device whose worst-case RAM index (every segment full of minimum-size records) exceeds half the budget, so the block count is what the budget holds (`mk_blocks_within` in `glue.cpp`, checked by the host test and again at start); the rest of the device is left unused. The depot stays off if the heap cannot spare the budget plus a reserve for MeshCore (`MESHKEEP_HEAP_RESERVE`). On boards with PSRAM the core's allocations go there first.
+
+| Board | Budget | Reserve | Store blocks |
+|---|---|---|---|
+| Heltec V3 (no PSRAM) | 128 KB | 64 KB | 96 of 768 (384 KB of 3 MB) |
+| Heltec V4 (2 MB PSRAM) | 1 MB | 64 KB | 768 (all 3 MB) |
+| LilyGo T3-S3 (2 MB PSRAM) | 384 KB | 64 KB | 256 (all 16 MB) |
+| RAK4631 | 112 KB | 24 KB | 80 of 512 (320 KB of 2 MB) |
+
+Figures are provisional until the bench measures free heap and the index. A tighter bound in the core would let the Heltec V3 and RAK4631 use more (meshkeep-spec#243). Changing a board's block count later moves its log: reset the depot when flashing such a build.
+
+### Provisioning over USB
+
+The serial port carries both the repeater CLI and Meshkeep frames (wire format section 8): a `<` as the first byte of a line starts a frame, 2-byte little-endian length, then the frame, with no echo. A frame not complete within 1 s is dropped. Meshkeep frames go to the core's sub-protocol server (`mk_proto_rx`); any other frame is answered `RESP_CODE_ERR`, `ERR_CODE_UNSUPPORTED_CMD`. Replies are `>` frames. A CLI line ends the session, as does the link going down: DTR on nRF52, the USB host disconnecting on ESP32-S3 boards with native USB (Heltec V4, T3-S3; the Heltec V3's USB is a UART bridge, so not there). `mkhost` and the app provision a depot this way.
+
+`DEPOT_RESET` writes a reset flag and deletes record classes 4 to 7, answers `OK`, then wipes the whole store device in bulk (partition erase, QSPI chip erase, or every card block header), removes the flag and reboots. A boot that finds the flag finishes the wipe before starting, so a power cut during the erase still completes the reset. If the flag cannot be written, the depot wipes first and answers after. A depot that is off (store or core failed) still takes `DEPOT_RESET` over USB, and answers other Meshkeep ops `UNKNOWN_OP`.
+
+### CLI
+
+`meshkeep status` prints the store (device, space used, state, running time, heap) and one line per channel: channel hash, depot ID, epoch, packets held, age of the oldest, state.
 
 ## Store devices
 

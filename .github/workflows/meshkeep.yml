@@ -17,7 +17,7 @@ jobs:
       fail-fast: false
       matrix:
         target:
-          # Depot firmware does not exist yet; the repeater envs are the base it will grow from.
+          # Upstream envs as upstream builds them. Depot envs are in the core job.
           - Heltec_v3_companion_radio_ble
           - Heltec_v3_repeater
           - heltec_v4_companion_radio_ble
@@ -56,9 +56,10 @@ jobs:
           name: ${{ matrix.target }}
           path: out
 
-  # Upstream env and the same env with the Meshkeep core and boot probe linked
-  # (mk_probe_ envs in meshkeep/platformio.ini), built side by side so the size
-  # difference is the core's. Probe images are test images: never on tag runs.
+  # Upstream env and the same env with the Meshkeep core linked, built side by
+  # side so the size difference is Meshkeep's: mk_probe_ envs (core and boot
+  # probe) and mk_depot_ envs (the depot role on the repeater). Not on tag
+  # runs: probe images are test images, and depot images are not released yet.
   core:
     if: ${{ !startsWith(github.ref, 'refs/tags/') }}
     runs-on: ubuntu-latest
@@ -76,6 +77,11 @@ jobs:
           - { base: LilyGo_T3S3_sx1262_companion_radio_ble, env: mk_probe_LilyGo_T3S3_sx1262_companion_radio_ble, rust: esp32s3 }
           - { base: LilyGo_T3S3_sx1262_repeater, env: mk_probe_LilyGo_T3S3_sx1262_repeater, rust: esp32s3 }
           - { base: mk_base_LilyGo_T3S3_sx1262_companion_radio_wifi, env: mk_probe_LilyGo_T3S3_sx1262_companion_radio_wifi, rust: esp32s3 }
+          # Depot firmware (meshkeep/depot) against the repeater it is built on.
+          - { base: RAK_4631_repeater, env: mk_depot_RAK_4631, rust: nrf52 }
+          - { base: Heltec_v3_repeater, env: mk_depot_Heltec_v3, rust: esp32s3 }
+          - { base: heltec_v4_repeater, env: mk_depot_heltec_v4, rust: esp32s3 }
+          - { base: LilyGo_T3S3_sx1262_repeater, env: mk_depot_LilyGo_T3S3_sx1262, rust: esp32s3 }
     steps:
       - uses: actions/checkout@v6
         with:
@@ -132,6 +138,16 @@ jobs:
             .pio/build/${{ matrix.env }}/firmware*.hex
             .pio/build/${{ matrix.env }}/firmware*.uf2
             .pio/build/${{ matrix.env }}/firmware*.zip
+
+  # Host test of the depot glue (meshkeep/test).
+  glue:
+    if: ${{ !startsWith(github.ref, 'refs/tags/') }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          submodules: true
+      - run: meshkeep/test/run.sh
 
   # Depot store self-test images (meshkeep/blocktest, meshkeep-spec#71). Test
   # images that never start the radio: never on tag runs.

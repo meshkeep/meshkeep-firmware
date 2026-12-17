@@ -1,0 +1,92 @@
+/* Depot glue that needs no Arduino or radio: the serial frame reader, the
+ * record file codec, the store size for a heap budget and the transmit
+ * priorities. Host-tested by meshkeep/test/glue_test.cpp. */
+#pragma once
+
+#include <stddef.h>
+#include <stdint.h>
+
+#include "meshkeep.h"
+
+/* ---- Serial frames beside the repeater CLI (wire format section 8) ----
+ * A '<' as the first byte of a line starts a frame: 2-byte little-endian
+ * length, then the frame, without echo. A frame not complete within 1 s of
+ * its '<' is discarded. A length of 0 or above MK_PROTO_FRAME_MAX is read
+ * and dropped. Every other byte goes to the CLI. */
+
+#define MK_FRAME_TIMEOUT_MS 1000
+
+enum mk_frame_event {
+  MK_FR_NONE = 0,  /* byte consumed, nothing to do */
+  MK_FR_CLI = 1,   /* byte belongs to the CLI line */
+  MK_FR_FRAME = 2, /* a frame is complete in `frame`, `len` bytes */
+};
+
+struct mk_frame_reader {
+  uint8_t state;
+  uint16_t want;
+  uint16_t got;
+  uint32_t started_ms;
+  uint16_t len;
+  uint8_t frame[MK_PROTO_FRAME_MAX];
+};
+
+void mk_frame_reset(struct mk_frame_reader *r);
+
+/* One byte from the port. `line_empty`: the CLI line buffer holds nothing. */
+int mk_frame_byte(struct mk_frame_reader *r, uint8_t c, uint32_t now_ms, int line_empty);
+
+/* Drops a frame older than the timeout. Returns 1 if one was dropped. */
+int mk_frame_expire(struct mk_frame_reader *r, uint32_t now_ms);
+
+/* Whether a frame is being read (bytes then are not CLI input). */
+int mk_frame_busy(const struct mk_frame_reader *r);
+
+/* ---- Record files ----
+ * Each keyed record is kept in one of two files, slots 'a' and 'b'. A write
+ * goes to the slot not holding the current copy with the next sequence
+ * number, and the old slot is removed after. At start the valid copy with
+ * the higher sequence wins, so a power cut mid-write keeps the old record.
+ *
+ * File: "MKR1" (4), sequence (4), key (17), length (2), value, CRC-32 (4)
+ * over everything before it. Integers little-endian. */
+
+#define MK_REC_DIR "/mk"
+#define MK_REC_OVERHEAD (4 + 4 + MK_KEY_LEN + 2 + 4)
+#define MK_REC_NAME_LEN 19 /* without the directory and the NUL */
+
+/* The file name for `key` in `slot` ('a' or 'b'): class (2 hex), id bytes
+ * 0 to 3 (8 hex), FNV-1a of id bytes 4 to 15 (8 hex), slot. Unique for the
+ * depot's classes 4 to 7, whose ids are a depot ID then zeros. */
+void mk_rec_name(const uint8_t key[MK_KEY_LEN], char slot, char out[MK_REC_NAME_LEN + 1]);
+
+/* The record class a file name holds, or -1 if it is not a record name. */
+int mk_rec_name_class(const char *name);
+
+/* Encodes into `out`; returns the length, or 0 if `cap` is too small. */
+size_t mk_rec_encode(uint32_t seq, const uint8_t key[MK_KEY_LEN], const uint8_t *value, size_t len,
+                     uint8_t *out, size_t cap);
+
+/* Decodes a file. Returns 1 and points `value` into `buf`, or 0 if the file
+ * is not a whole, valid record. */
+int mk_rec_decode(const uint8_t *buf, size_t n, uint32_t *seq, uint8_t key[MK_KEY_LEN],
+                  const uint8_t **value, size_t *len);
+
+uint32_t mk_crc32(const uint8_t *p, size_t n);
+
+/* ---- Store size within the heap budget ----
+ * The core refuses a device whose worst-case RAM index (every segment full
+ * of minimum-size records, 2 bytes each, doubled, plus 64 bytes per
+ * segment) exceeds half its budget (meshkeep-core blockstore::index_bound).
+ * The firmware presents only as many blocks as that allows. */
+uint32_t mk_blocks_within(uint32_t block_size, uint32_t prog_size, uint32_t block_count, size_t heap_budget);
+
+/* ---- Transmit priorities ----
+ * MeshCore's queue sends the lowest number first. Upstream queues routed
+ * traffic at 0, the node's own packets at 0 to 5, and a forwarded flood at
+ * its hop count (at most 63). Depot packets go at 0xF0 plus their class, so
+ * they never pass anything upstream queues, and keep transmit order among
+ * themselves (state-machines.md): statuses and lists, announcements,
+ * replays and push batches, push symbols. */
+#define MK_TX_PRIORITY_BASE 0xF0
+uint8_t mk_tx_priority(uint8_t tx_class);
