@@ -46,11 +46,20 @@ template <class P> void mk_bench_force(P &p) {
 // freq` and the like only apply after a reboot, and the reboot restores the
 // bench settings, so they are harmless and not refused.
 #include <string.h>
+#include <strings.h>
 inline bool mk_bench_refuses(const char *line) {
+  // Upstream's MyMesh::handleCommand skips leading spaces, then drops a
+  // 3-byte "NN|" prefix when the line is longer than 4 bytes. Skip the same
+  // (and tabs, and spaces after the prefix, and match without case) so no
+  // form upstream accepts gets through; a few more are refused, which is safe.
   static const char *const words[] = {"tempradio", "set tx"};
+  for (int pass = 0; pass < 2; pass++) {
+    while (*line == ' ' || *line == '\t') line++;
+    if (pass == 0 && strlen(line) > 4 && line[2] == '|') line += 3;
+  }
   for (const char *w : words) {
     size_t n = strlen(w);
-    if (strncmp(line, w, n) == 0 && (line[n] == 0 || line[n] == ' ')) return true;
+    if (strncasecmp(line, w, n) == 0 && (line[n] == 0 || line[n] == ' ' || line[n] == '\t')) return true;
   }
   return false;
 }
