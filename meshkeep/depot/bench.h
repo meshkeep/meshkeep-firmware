@@ -42,9 +42,10 @@ template <class P> void mk_bench_force(P &p) {
 }
 
 // CLI lines a bench image refuses, on serial and over remote admin: they move
-// the radio off the bench settings or raise power at once. `set radio`, `set
-// freq` and the like only apply after a reboot, and the reboot restores the
-// bench settings, so they are harmless and not refused.
+// the radio off the bench settings, raise power or turn repeat on at once. `set radio`,
+// `set freq` and the like only apply after a reboot, and the reboot restores the
+// bench settings, so they are harmless and not refused. `set repeat off` is
+// refused too, which is harmless.
 #include <string.h>
 #include <strings.h>
 inline bool mk_bench_refuses(const char *line) {
@@ -52,7 +53,7 @@ inline bool mk_bench_refuses(const char *line) {
   // 3-byte "NN|" prefix when the line is longer than 4 bytes. Skip the same
   // (and tabs, and spaces after the prefix, and match without case) so no
   // form upstream accepts gets through; a few more are refused, which is safe.
-  static const char *const words[] = {"tempradio", "set tx"};
+  static const char *const words[] = {"tempradio", "set tx", "set repeat"};
   for (int pass = 0; pass < 2; pass++) {
     while (*line == ' ' || *line == '\t') line++;
     if (pass == 0 && strlen(line) > 4 && line[2] == '|') line += 3;
