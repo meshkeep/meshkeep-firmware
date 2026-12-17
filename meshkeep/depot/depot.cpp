@@ -10,6 +10,7 @@
 #include "glue.h"
 #include "manager.h"
 #include "meshkeep.h"
+#include "server.h"
 
 #if defined(MESHKEEP_PROBE)
 #error "the depot role carries no probe code"
@@ -533,7 +534,11 @@ static void drain_replies() {
     int32_t r = mk_proto_poll(core, now_ms(), &transport, &client, frame, sizeof frame, &len, &flags);
     if (r <= 0) return;
     if (flags & MK_PROTO_WIPE) wipe_and_reboot(frame, len);  // does not return
-    if (transport == MK_TRANSPORT_SERIAL && client == 0) send_frame(frame, len);
+    if (transport == MK_TRANSPORT_SERIAL && client == 0) {
+      send_frame(frame, len);
+    } else if (transport == MK_TRANSPORT_OWN_AP || transport == MK_TRANSPORT_STATION) {
+      mkweb_send(transport, client, frame, len);  // dropped if that WebSocket has gone
+    }
   }
 }
 
@@ -708,6 +713,36 @@ uint8_t mk_depot_wifi_channel() {
   uint8_t espnow = 0, channel = 0;
   if (running) mk_depot_settings_read(core, &espnow, &channel);
   return channel >= 1 && channel <= 13 ? channel : 1;
+}
+
+// The /mk WebSocket. A stopped depot answers Meshkeep ops UNKNOWN_OP here:
+// DEPOT_RESET without a password is for USB only.
+static void web_frame(uint8_t transport, uint8_t client, const uint8_t *frame, size_t len) {
+  if (len == 0) return;
+  int32_t r = running ? mk_proto_rx(core, now_ms(), transport, client, frame, len) : 0;
+  if (r == 1) {
+    drain_outputs();
+    drain_replies();
+    return;
+  }
+  if (!running && frame[0] == CMD_MESHKEEP) {
+    uint8_t resp[4] = {RESP_CODE_MESHKEEP, len > 1 ? frame[1] : (uint8_t)0, len > 2 ? frame[2] : (uint8_t)0,
+                       (uint8_t)(len < 3 ? ST_BAD_FRAME : ST_UNKNOWN_OP)};
+    mkweb_send(transport, client, resp, sizeof resp);
+    return;
+  }
+  static const uint8_t err[2] = {1 /* RESP_CODE_ERR */, 1 /* ERR_CODE_UNSUPPORTED_CMD */};
+  mkweb_send(transport, client, err, sizeof err);
+}
+
+static void web_end(uint8_t transport, uint8_t client) {
+  if (running) mk_proto_session_end(core, transport, client);
+}
+
+static const mkweb_core web_core = {web_frame, web_end};
+
+const mkweb_core *mk_depot_web() {
+  return &web_core;
 }
 
 void mk_depot_session_end() {

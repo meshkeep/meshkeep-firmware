@@ -1,0 +1,104 @@
+/* The /mk WebSocket's frame and session rules, with no Arduino, ESP-IDF or
+ * socket code (meshkeep-spec web-interface.md, WebSocket; wire-format.md,
+ * transport). Two halves, one per task:
+ *
+ * - the server task admits sockets (at most MKWS_MAX, the next is closed
+ *   with 1013) and sorts each received frame;
+ * - the loop task keeps the sessions the core sees, routes the core's
+ *   replies to sockets and keeps them alive.
+ *
+ * Every time is given, never read. Host-tested by meshkeep/test/web_test.cpp. */
+#pragma once
+
+#include <stddef.h>
+#include <stdint.h>
+
+#define MKWS_MAX 2             /* WebSockets at once */
+#define MKWS_FRAME_MAX 176     /* larger frames are dropped */
+#define MKWS_READ_MAX 1024     /* larger messages cannot be read to skip them: the socket closes */
+#define MKWS_CLOSE_BUSY 1013   /* a WebSocket beyond MKWS_MAX */
+#define MKWS_CLOSE_GONE 1001   /* no answer to pings */
+#define MKWS_PING_MS 30000     /* a ping this often */
+#define MKWS_DEAD_MS 60000     /* closed after this long without an answer */
+
+/* mk_proto_rx transports (meshkeep.h). */
+#define MKWS_TRANSPORT_OWN_AP 2
+#define MKWS_TRANSPORT_STATION 3
+
+/* The transport for a socket from its netif (MKW_NETIF_*: 1 the access
+ * point, 2 the station). Anything not the radio's own access point is a
+ * station: untrusted. */
+uint8_t mkws_transport(uint8_t netif);
+
+/* ---- Server task ---- */
+
+struct mkws_gate {
+  int fd[MKWS_MAX];    /* -1 when free */
+  bool frag[MKWS_MAX]; /* inside a fragmented message, which is dropped */
+};
+
+void mkws_admit_init(struct mkws_gate *a);
+
+/* A WebSocket handshake on `fd`. Its slot, which is the core's client ID,
+ * or -1 if all are taken: close it with MKWS_CLOSE_BUSY. */
+int mkws_admit(struct mkws_gate *a, int fd);
+
+/* The slot of `fd`, or -1. */
+int mkws_slot_of(const struct mkws_gate *a, int fd);
+
+/* `fd` closed. Its slot, or -1 if it held none. */
+int mkws_release(struct mkws_gate *a, int fd);
+
+enum mkws_kind {
+  MKWS_DROP = 0,    /* read it and drop it */
+  MKWS_DELIVER = 1, /* one whole binary frame for the core */
+  MKWS_PING = 2,    /* answer with a pong carrying the same payload */
+  MKWS_PONG = 3,    /* the client is alive */
+  MKWS_CLOSE = 4,   /* answer the close and close */
+  MKWS_TOO_BIG = 5, /* close the socket */
+};
+
+/* Sorts a received frame by opcode, FIN bit and payload length. Binary
+ * messages of 1 to MKWS_FRAME_MAX bytes in one frame are delivered; text,
+ * empty, oversize and fragmented messages are dropped. */
+int mkws_classify(struct mkws_gate *a, int slot, uint8_t opcode, bool fin, size_t len);
+
+/* ---- Loop task ---- */
+
+struct mkws_session {
+  bool open;
+  bool closing;
+  int fd;
+  uint8_t transport;
+  uint64_t heard;     /* last frame or pong */
+  uint64_t next_ping;
+};
+
+struct mkws_table {
+  struct mkws_session s[MKWS_MAX];
+};
+
+void mkws_table_init(struct mkws_table *t);
+
+void mkws_open(struct mkws_table *t, int slot, int fd, uint8_t transport, uint64_t now);
+
+/* A frame or pong from `slot`. False if no session is open there: drop the
+ * frame. */
+bool mkws_heard(struct mkws_table *t, int slot, uint64_t now);
+
+/* `slot` closed. True if a session was open, with its transport: end the
+ * core's session. */
+bool mkws_close(struct mkws_table *t, int slot, uint8_t *transport);
+
+/* The socket for a reply to (transport, client), or -1 if gone. */
+int mkws_route(const struct mkws_table *t, uint8_t transport, uint8_t client);
+
+/* Sessions open. */
+unsigned mkws_count(const struct mkws_table *t);
+
+enum mkws_action { MKWS_ACT_NONE = 0, MKWS_ACT_PING = 1, MKWS_ACT_DEAD = 2 };
+
+/* The next keepalive action due, and its slot; call until NONE. A dead
+ * session is marked closing: close its socket with MKWS_CLOSE_GONE, and
+ * end the session when the close arrives. */
+int mkws_due(struct mkws_table *t, uint64_t now, int *slot);

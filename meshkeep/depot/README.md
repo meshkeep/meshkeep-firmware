@@ -46,6 +46,12 @@ The serial port carries both the repeater CLI and Meshkeep frames (wire format s
 
 `DEPOT_RESET` writes a reset flag and deletes record classes 4 to 7, answers `OK`, then wipes the whole store device in bulk (partition erase, QSPI chip erase, or every card block header), removes the flag and reboots. A boot that finds the flag finishes the wipe before starting, so a power cut during the erase still completes the reset. If the flag cannot be written, the depot wipes first and answers after; if the wipe fails too, it answers `0x87` (`MK_ERR_STORAGE`) instead of `OK`. A depot that is off (store or core failed) still takes `DEPOT_RESET` over USB, and answers other Meshkeep ops `UNKNOWN_OP`.
 
+### Over WiFi (ESP32)
+
+While the access point is on, `meshkeep/web` serves port 80 (meshkeep-spec#197): `/` (a placeholder page until the page lands, gzipped, `ETag` from the image's ELF SHA-256, `Cache-Control: no-cache`, `Connection: close`, `304` on a matching `If-None-Match`) and the `/mk` WebSocket; any other path is 404. Each binary message is one companion frame with no serial header or length, the same frames as on USB: Meshkeep frames go to the core as transport 2 (the radio's own access point; 3 from a station network, which depots never join), other frames are answered `RESP_CODE_ERR`. Text, empty, fragmented and over-176-byte messages are dropped; a message over 1 KB closes the socket. At most 2 WebSockets: the next is closed with 1013. A ping every 30 s; a socket that has not answered for 60 s is closed. Closing a WebSocket ends its session. A depot that is off answers Meshkeep ops `UNKNOWN_OP` here: `DEPOT_RESET` without a password is USB only. `esp_http_server` runs in its own task; frames reach the core from the loop.
+
+ESP32 depot envs define `DISABLE_WIFI_OTA` and leave out upstream's OTA libraries (ESPAsyncWebServer, AsyncTCP, AsyncElegantOTA), so `start ota` opens no `MeshCore-OTA` access point; CI checks the library list. `meshkeep/web/tools/hello.py` sends `HELLO` over `/mk` and prints the reply, for the bench. After changing `meshkeep/web/page`, run `meshkeep/web/tools/embed.py`; the host tests check `page_gz.h` holds the current page.
+
 ### CLI
 
 `meshkeep status` prints the store (device, space used, state, running time, heap) and one line per channel: channel hash, depot ID, epoch, packets held, age of the oldest, state.

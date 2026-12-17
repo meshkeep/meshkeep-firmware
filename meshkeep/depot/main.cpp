@@ -8,6 +8,7 @@
 #include "depot.h"      // Meshkeep
 #include "glue.h"       // Meshkeep
 #include "manager.h"    // Meshkeep: WiFi access point
+#include "server.h"     // Meshkeep: web server and /mk WebSocket
 
 #ifdef ETHERNET_ENABLED
   #define ETHERNET_CLI_BANNER "MeshCore Repeater CLI"
@@ -114,6 +115,7 @@ void setup() {
 
   mk_frame_reset(&mk_frames);                // Meshkeep
   mk_depot_begin(the_mesh.self_id.pub_key);  // Meshkeep
+  mkweb_begin(mk_depot_web());               // Meshkeep: web server, on while the access point is
 
 #ifdef DISPLAY_CLASS
   ui_task.begin(the_mesh.getNodePrefs(), FIRMWARE_BUILD_DATE, FIRMWARE_VERSION, "< Repeater >");
@@ -228,6 +230,7 @@ void loop() {
   the_mesh.loop();
   mk_depot_loop();        // Meshkeep
   mkw_loop();             // Meshkeep
+  mkweb_loop();           // Meshkeep
   the_mesh.feedDepot();   // Meshkeep
   sensors.loop();
 #ifdef DISPLAY_CLASS

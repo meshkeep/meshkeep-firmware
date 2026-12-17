@@ -120,6 +120,14 @@ jobs:
       - name: Build with the core
         run: pio run -c meshkeep/platformio.ini -e ${{ matrix.env }} 2>&1 | tee core.log
 
+      # ESP32 depots serve their own page and drop upstream's OTA web server (meshkeep-spec#197).
+      - name: No OTA web server libraries
+        if: startsWith(matrix.env, 'mk_depot_') && matrix.rust == 'esp32s3'
+        run: |
+          sed -n '/^Dependency Graph/,/^Building/p' core.log > deps.txt
+          grep -q '^|-- ' deps.txt
+          if grep -iE 'ESPAsyncWebServer|AsyncTCP|AsyncElegantOTA' deps.txt; then exit 1; fi
+
       - name: Sizes
         run: |
           mkdir -p sizes
