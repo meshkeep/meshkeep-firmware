@@ -72,7 +72,20 @@ bool mkws_frame_room(unsigned spaces) {
   return spaces > MKWS_EVENT_RESERVE;
 }
 
+bool mkws_post_wait(bool (*send)(void *ctx), void *ctx, const volatile bool *stopping) {
+  while (!send(ctx)) {
+    if (*stopping) return false;
+  }
+  return true;
+}
+
 // ---- Loop task ----
+
+unsigned mkws_drain(bool (*next)(void *ctx), void *ctx) {
+  unsigned n = 0;
+  while (n < MKWS_EVENTS_PER_PASS && next(ctx)) n++;
+  return n;
+}
 
 void mkws_table_init(struct mkws_table *t) {
   memset(t, 0, sizeof *t);
@@ -137,4 +150,8 @@ int mkws_due(struct mkws_table *t, uint64_t now, int *slot) {
     }
   }
   return MKWS_ACT_NONE;
+}
+
+void mkws_close_failed(struct mkws_table *t, int slot) {
+  if (slot >= 0 && slot < MKWS_MAX && t->s[slot].open) t->s[slot].closing = false;
 }

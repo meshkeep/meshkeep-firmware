@@ -21,6 +21,8 @@
 #define MKWS_CONTROL_MAX 125   /* RFC 6455 5.5: larger control frames close the socket */
 #define MKWS_PER_CLIENT 4      /* sockets one client address may hold, of httpd's 7 */
 #define MKWS_EVENT_RESERVE (2 * MKWS_MAX) /* queue room kept for opens and closes */
+#define MKWS_EVENTS_PER_PASS 8 /* events the loop takes per pass, so a flood cannot starve the radio */
+#define MKWS_POST_STEP_MS 10   /* opens and closes wait for queue room in steps this long */
 #define MKWS_PING_MS 30000     /* a ping this often */
 #define MKWS_DEAD_MS 60000     /* closed after this long without an answer */
 
@@ -77,7 +79,16 @@ bool mkws_client_ok(const uint32_t *peers, size_t n, uint32_t peer);
  * wait for room rather than be lost. */
 bool mkws_frame_room(unsigned spaces);
 
+/* Tries `send` (one wait of MKWS_POST_STEP_MS; true once queued) until it
+ * succeeds, or until `*stopping` is set, when the loop is stopping the
+ * server and ends every session itself. False if it gave up. */
+bool mkws_post_wait(bool (*send)(void *ctx), void *ctx, const volatile bool *stopping);
+
 /* ---- Loop task ---- */
+
+/* Takes up to MKWS_EVENTS_PER_PASS events with `next` (false when there are
+ * none). Returns how many it took. */
+unsigned mkws_drain(bool (*next)(void *ctx), void *ctx);
 
 struct mkws_session {
   bool open;
@@ -119,3 +130,7 @@ enum mkws_action { MKWS_ACT_NONE = 0, MKWS_ACT_PING = 1, MKWS_ACT_DEAD = 2 };
  * session is marked closing: close its socket with MKWS_CLOSE_GONE, and
  * end the session when the close arrives. */
 int mkws_due(struct mkws_table *t, uint64_t now, int *slot);
+
+/* The close for a dead `slot` could not be sent: the next mkws_due call
+ * reports it dead again. */
+void mkws_close_failed(struct mkws_table *t, int slot);

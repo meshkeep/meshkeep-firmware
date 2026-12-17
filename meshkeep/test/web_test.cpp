@@ -245,6 +245,73 @@ static void test_keepalive() {
   CHECK(mkws_count(&t) == 0);
 }
 
+// ---- Queue waits, drain budget, close retry ----
+
+// A queue send that fails `fails` times, and sets `*stop` after `stop_after`
+// tries (0: never).
+struct fake_send {
+  int tries;
+  int fails;
+  int stop_after;
+  volatile bool *stop;
+};
+
+static bool try_send(void *ctx) {
+  fake_send *f = (fake_send *)ctx;
+  f->tries++;
+  if (f->stop_after > 0 && f->tries >= f->stop_after) *f->stop = true;
+  return f->tries > f->fails;
+}
+
+static void test_post_wait() {
+  volatile bool stopping = false;
+  // Room comes after a few steps: the open or close is queued.
+  fake_send a = {0, 5, 0, &stopping};
+  CHECK(mkws_post_wait(try_send, &a, &stopping));
+  CHECK(a.tries == 6);
+  // The queue stays full and the loop starts stopping the server, which
+  // waits for this task: the wait gives up instead of deadlocking.
+  stopping = false;
+  fake_send b = {0, 1000000, 3, &stopping};
+  CHECK(!mkws_post_wait(try_send, &b, &stopping));
+  CHECK(b.tries == 3);
+  // Already stopping: one try, then out.
+  stopping = true;
+  fake_send c = {0, 1000000, 0, &stopping};
+  CHECK(!mkws_post_wait(try_send, &c, &stopping));
+  CHECK(c.tries == 1);
+}
+
+static bool take_one(void *ctx) {
+  int *left = (int *)ctx;
+  if (*left == 0) return false;
+  (*left)--;
+  return true;
+}
+
+static void test_drain_budget() {
+  // A flood of 20 frames is taken 8 per pass, so the radio keeps its turn.
+  int left = 20;
+  CHECK(mkws_drain(take_one, &left) == MKWS_EVENTS_PER_PASS && left == 12);
+  CHECK(mkws_drain(take_one, &left) == 8 && left == 4);
+  CHECK(mkws_drain(take_one, &left) == 4 && left == 0);
+  CHECK(mkws_drain(take_one, &left) == 0);
+}
+
+static void test_close_retry() {
+  mkws_table t;
+  mkws_table_init(&t);
+  uint8_t stale;
+  mkws_open(&t, 1, 6, MKWS_TRANSPORT_OWN_AP, 0, &stale);
+  int slot = -1;
+  CHECK(mkws_due(&t, MKWS_DEAD_MS, &slot) == MKWS_ACT_DEAD && slot == 1);
+  CHECK(mkws_due(&t, MKWS_DEAD_MS, &slot) == MKWS_ACT_NONE);
+  mkws_close_failed(&t, 1);  // the close could not be queued
+  CHECK(mkws_due(&t, MKWS_DEAD_MS + 1, &slot) == MKWS_ACT_DEAD && slot == 1);
+  mkws_close_failed(&t, 0);  // nothing open there: no effect
+  CHECK(mkws_due(&t, MKWS_DEAD_MS + 2, &slot) == MKWS_ACT_NONE);
+}
+
 int main() {
   test_transport();
   test_frames();
@@ -253,6 +320,9 @@ int main() {
   test_control_limits();
   test_lost_close();
   test_queue_and_clients();
+  test_post_wait();
+  test_drain_budget();
+  test_close_retry();
   if (failures) {
     printf("%d failed\n", failures);
     return 1;

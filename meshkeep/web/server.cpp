@@ -77,10 +77,16 @@ static void post_frame(const event &e) {
   if (mkws_frame_room((unsigned)uxQueueSpacesAvailable(events))) xQueueSend(events, &e, 0);
 }
 
-// Opens and closes are never lost: a lost close would hand its session,
-// unlock included, to the next socket in the slot.
-static void post_lossless(const event &e) {
-  xQueueSend(events, &e, portMAX_DELAY);
+static bool send_step(void *e) {
+  return xQueueSend(events, e, pdMS_TO_TICKS(MKWS_POST_STEP_MS)) == pdTRUE;
+}
+
+// Opens and closes are never lost while the server runs: a lost close would
+// hand its session, unlock included, to the next socket in the slot. They
+// give up only once the loop is stopping the server, which waits for this
+// task and ends every session itself.
+static bool post_lossless(const event &e) {
+  return mkws_post_wait(send_step, (void *)&e, &stopping);
 }
 
 // The client's address, IPv4 or IPv4-mapped; 0 if neither.
@@ -122,7 +128,7 @@ static void send_close(httpd_req_t *req, uint16_t code) {
 static esp_err_t on_ws(httpd_req_t *req) {
   int fd = httpd_req_to_sockfd(req);
   if (req->method == HTTP_GET) {  // the handshake is done
-    int slot = mkws_admit(&admit, fd);
+    int slot = stopping ? -1 : mkws_admit(&admit, fd);
     if (slot < 0) {
       send_close(req, MKWS_CLOSE_BUSY);
       httpd_sess_trigger_close(req->handle, fd);
@@ -316,6 +322,32 @@ void mkweb_begin(const mkweb_core *core) {
   mkws_table_init(&table);
 }
 
+static uint64_t loop_now;
+
+// One event from the queue into the core. False when the queue is empty.
+static bool take_event(void *) {
+  event e;
+  if (xQueueReceive(events, &e, 0) != pdTRUE) return false;
+  if (server == NULL) return true;  // from before a stop
+  uint8_t transport;
+  switch (e.kind) {
+    case EV_OPEN:
+      if (mkws_open(&table, e.slot, e.fd, e.transport, loop_now, &transport) && core_ops != NULL) {
+        core_ops->end(transport, (uint8_t)e.slot);  // a stale session never passes on
+      }
+      break;
+    case EV_FRAME:
+      if (mkws_heard(&table, e.slot, loop_now) && core_ops != NULL) {
+        core_ops->rx(table.s[e.slot].transport, (uint8_t)e.slot, e.data, e.len);
+      }
+      break;
+    case EV_CLOSE:
+      if (mkws_close(&table, e.slot, &transport) && core_ops != NULL) core_ops->end(transport, (uint8_t)e.slot);
+      break;
+  }
+  return true;
+}
+
 void mkweb_loop() {
   if (events == NULL) return;
   bool want = mkw_ap_on();
@@ -323,26 +355,8 @@ void mkweb_loop() {
   if (!want && server != NULL) stop();
 
   uint64_t now = now_ms();
-  event e;
-  while (xQueueReceive(events, &e, 0) == pdTRUE) {
-    if (server == NULL) continue;  // from before a stop
-    uint8_t transport;
-    switch (e.kind) {
-      case EV_OPEN:
-        if (mkws_open(&table, e.slot, e.fd, e.transport, now, &transport) && core_ops != NULL) {
-          core_ops->end(transport, (uint8_t)e.slot);  // a stale session never passes on
-        }
-        break;
-      case EV_FRAME:
-        if (mkws_heard(&table, e.slot, now) && core_ops != NULL) {
-          core_ops->rx(table.s[e.slot].transport, (uint8_t)e.slot, e.data, e.len);
-        }
-        break;
-      case EV_CLOSE:
-        if (mkws_close(&table, e.slot, &transport) && core_ops != NULL) core_ops->end(transport, (uint8_t)e.slot);
-        break;
-    }
-  }
+  loop_now = now;
+  mkws_drain(take_event, NULL);  // at most MKWS_EVENTS_PER_PASS: the radio keeps its turn
 
   for (int i = 0; i < MKWS_MAX; i++) {
     if (pong_seen[i]) {
@@ -353,14 +367,18 @@ void mkweb_loop() {
 
   if (server != NULL) {
     int slot;
+    bool retry[MKWS_MAX] = {};
     for (int act = mkws_due(&table, now, &slot); act != MKWS_ACT_NONE; act = mkws_due(&table, now, &slot)) {
       int fd = table.s[slot].fd;
       if (act == MKWS_ACT_PING) {
         queue_send(fd, HTTPD_WS_TYPE_PING, NULL, 0, false);
       } else {
         const uint8_t code[2] = {MKWS_CLOSE_GONE >> 8, MKWS_CLOSE_GONE & 0xff};
-        queue_send(fd, HTTPD_WS_TYPE_CLOSE, code, sizeof code, true);
+        if (!queue_send(fd, HTTPD_WS_TYPE_CLOSE, code, sizeof code, true)) retry[slot] = true;
       }
+    }
+    for (int i = 0; i < MKWS_MAX; i++) {
+      if (retry[i]) mkws_close_failed(&table, i);  // tried again next pass
     }
   }
 
