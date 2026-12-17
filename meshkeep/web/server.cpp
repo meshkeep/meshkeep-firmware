@@ -220,9 +220,20 @@ static esp_err_t send_page(httpd_req_t *req, const char *type, const uint8_t *gz
     httpd_resp_set_status(req, "304 Not Modified");
     r = httpd_resp_send(req, NULL, 0);
   } else {
-    httpd_resp_set_type(req, type);
-    httpd_resp_set_hdr(req, "Content-Encoding", "gzip");
-    r = httpd_resp_send(req, (const char *)gz, len);
+    if (req->method == HTTP_HEAD) {
+      // The GET headers and its Content-Length, no body. httpd_resp_send
+      // would send a length of 0 for an empty body.
+      char head[192];
+      int n = snprintf(head, sizeof head,
+                       "HTTP/1.1 200 OK\r\nContent-Type: %s\r\nContent-Length: %u\r\nContent-Encoding: gzip\r\n"
+                       "Connection: close\r\nETag: %s\r\nCache-Control: no-cache\r\n\r\n",
+                       type, (unsigned)len, etag);
+      r = (n > 0 && n < (int)sizeof head && httpd_send(req, head, n) >= 0) ? ESP_OK : ESP_FAIL;
+    } else {
+      httpd_resp_set_type(req, type);
+      httpd_resp_set_hdr(req, "Content-Encoding", "gzip");
+      r = httpd_resp_send(req, (const char *)gz, len);
+    }
   }
   httpd_sess_trigger_close(req->handle, httpd_req_to_sockfd(req));  // free the socket at once
   return r;
@@ -287,7 +298,7 @@ static void start() {
   c.server_port = 80;
   c.max_open_sockets = 7;  // 2 WebSockets and 5 fetches, within LWIP_MAX_SOCKETS less httpd's 3
   c.lru_purge_enable = false;  // a burst of fetches never closes a WebSocket
-  c.max_uri_handlers = 4;
+  c.max_uri_handlers = 4;  // / GET, / HEAD, /mk
   c.open_fn = on_open;
   c.close_fn = on_close;
   if (httpd_start(&server, &c) != ESP_OK) {
@@ -299,6 +310,8 @@ static void start() {
   index.uri = "/";
   index.method = HTTP_GET;
   index.handler = on_index;
+  httpd_register_uri_handler(server, &index);
+  index.method = HTTP_HEAD;  // same handler, headers only
   httpd_register_uri_handler(server, &index);
   httpd_uri_t ws = {};
   ws.uri = "/mk";
