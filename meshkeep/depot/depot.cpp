@@ -8,6 +8,7 @@
 
 #include "blockdev.h"
 #include "glue.h"
+#include "manager.h"
 #include "meshkeep.h"
 
 #if defined(MESHKEEP_PROBE)
@@ -78,12 +79,14 @@ static mk_now now_ms() {
 static void on_random(void *, uint8_t *p, size_t n) {
 #if defined(ESP32)
   // esp_fill_random is a true RNG only while RF or the bootloader entropy
-  // source is on, and depots run no WiFi or BLE (meshkeep-spec#228). The
-  // source holds the SAR ADC, which battery sense also uses, so it is on
-  // only for each draw.
-  bootloader_random_enable();
+  // source is on (meshkeep-spec#228). Depots run no BLE, and WiFi only while
+  // the access point is on; the source must not run beside the radio. It
+  // holds the SAR ADC, which battery sense also uses, so it is on only for
+  // each draw.
+  bool rf = mkw_rf_on();
+  if (!rf) bootloader_random_enable();
   esp_fill_random(p, n);
-  bootloader_random_disable();
+  if (!rf) bootloader_random_disable();
 #else
   uint8_t sd = 0;
   sd_softdevice_is_enabled(&sd);
@@ -693,6 +696,12 @@ void mk_depot_frame(const uint8_t *frame, size_t len) {
   // A stock frame, or no depot: as a stock radio answers an unknown command.
   static const uint8_t err[2] = {1 /* RESP_CODE_ERR */, 1 /* ERR_CODE_UNSUPPORTED_CMD */};
   send_frame(err, sizeof err);
+}
+
+uint8_t mk_depot_wifi_channel() {
+  uint8_t espnow = 0, channel = 0;
+  if (running) mk_depot_settings_read(core, &espnow, &channel);
+  return channel >= 1 && channel <= 13 ? channel : 1;
 }
 
 void mk_depot_session_end() {

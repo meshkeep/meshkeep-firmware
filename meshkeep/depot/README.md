@@ -24,7 +24,7 @@ pio run -c meshkeep/platformio.ini -e mk_depot_RAK_4631
 - **Transmit.** When MeshCore's queue has nothing due and no depot packet is waiting, `DepotMesh::feedDepot` takes one packet from `mk_poll_tx`, marks it seen and queues it with no delay at 0xF0 plus its class: statuses and lists, announcements, replays and push batches, push symbols. MeshCore sends the lowest first, and upstream queues nothing above 63 (a forwarded flood's hop count), so everything the repeater sends goes ahead of depot packets. The airtime factor is the repeater's.
 - **Time.** `millis()` extended to 64 bits; no wall clock. The core keeps running time in the log itself.
 - **Records** are files under `/mk`, two slots per key with a sequence number and CRC, so a power cut mid-write keeps the old copy: SPIFFS on ESP32; on nRF52 a 32 KB LittleFS at 0xE5000, the top of upstream's ExtraFS region, never InternalFS. The nRF52 depot envs link with `meshkeep/boards/*_mkrecords.ld`, which end the app at 0xE5000: upstream's `_extrafs` scripts, which keep 100 KB for ExtraFS, leave the RAK4631 depot 2.5 KB short of flash.
-- **Randomness.** ESP32: `esp_fill_random` with the bootloader entropy source on before `mk_init` and around every later draw, then off, since battery sense shares the ADC (meshkeep-spec#228). nRF52: the SoftDevice's RNG, or the RNG peripheral with bias correction before the SoftDevice is up.
+- **Randomness.** ESP32: `esp_fill_random` with the bootloader entropy source on before `mk_init` and around every later draw, then off, since battery sense shares the ADC (meshkeep-spec#228). While the access point is on, the WiFi radio is the entropy source and the bootloader source stays off. nRF52: the SoftDevice's RNG, or the RNG peripheral with bias correction before the SoftDevice is up.
 - **No adverts** from the depot role. The repeater's own adverts are unchanged.
 
 ### Heap and store size
@@ -49,6 +49,16 @@ The serial port carries both the repeater CLI and Meshkeep frames (wire format s
 ### CLI
 
 `meshkeep status` prints the store (device, space used, state, running time, heap) and one line per channel: channel hash, depot ID, epoch, packets held, age of the oldest, state.
+
+## WiFi (ESP32)
+
+`meshkeep/wifi` runs the access point the depot web page and the app's WiFi provisioning use ([web interface, WiFi](https://github.com/meshkeep/meshkeep-spec/blob/main/docs/web-interface.md#wifi)). The rules are in `policy.cpp` and `ap_password.cpp`, host-tested by `meshkeep/test/wifi_test.cpp`; `manager.cpp` is the ESP32 side. The HTTP server and the `/mk` WebSocket are meshkeep-spec#197.
+
+- **Access point.** SSID `Meshkeep-XXXX` (last 2 bytes of the AP MAC), WPA2-PSK, `192.168.4.1/24` with DHCP, at most 4 stations, no DNS server, no captive portal. Channel: the depot's ESP-NOW channel, read at each start, else 1. Depots never join a network.
+- **When it is on.** 10 minutes after boot; a short press of GPIO 0 starts the window or restarts it (a longer window set by the CLI is kept); `wifi on [minutes]` (1 to 60, default 10) and `wifi off`. Past the window it stays on while a station is associated or a WebSocket is open, and goes off 2 minutes after the last one goes.
+- **Password.** 10 characters from `23456789abcdefghjkmnpqrstuvwxyz`, drawn at first boot with the TRNG and kept in NVS (namespace `mkwifi`). `get wifi.ap.pwd`; `set wifi.ap.pwd <8 to 63 printable>`; `set wifi.ap.pwd` draws a new one. A change restarts the access point.
+- **Where commands work.** The serial CLI takes all four. Repeater remote admin over LoRa takes `wifi on` and `wifi off` and refuses the password commands, as do upstream's WiFi TCP server and the WebSocket on companions (`mkw_command` with the link the line came from).
+- **Display.** While the access point is on, the screen shows the SSID, password and `http://192.168.4.1` in place of the repeater's. A long press hands the screen back to the repeater (keep holding to power off); a short press brings it back.
 
 ## Store devices
 

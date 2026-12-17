@@ -25,5 +25,8 @@ int mk_depot_poll_tx(uint8_t *buf, size_t cap, size_t *len, uint8_t *tx_class);
 void mk_depot_frame(const uint8_t *frame, size_t len);
 void mk_depot_session_end();
 
+// The WiFi channel for the access point: the depot's ESP-NOW channel, else 1.
+uint8_t mk_depot_wifi_channel();
+
 // A CLI line starting "meshkeep". Prints its answer; returns true if handled.
 bool mk_depot_command(const char *line);

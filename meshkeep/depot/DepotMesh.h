@@ -15,6 +15,11 @@ public:
   // Hands the core's next packet to the queue when nothing else is due.
   void feedDepot();
 
+  // Remote admin over LoRa: `wifi on [minutes]` and `wifi off` are taken
+  // here; wifi secrets are refused. main.cpp gives serial lines to the WiFi
+  // manager itself and then calls MyMesh's handleCommand, past this one.
+  void handleCommand(uint32_t sender_timestamp, char *command, char *reply) override;
+
 protected:
   void logRxRaw(float snr, float rssi, const uint8_t raw[], int len) override;
   void logTx(mesh::Packet *pkt, int len) override;

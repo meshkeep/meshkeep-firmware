@@ -7,6 +7,7 @@
 #include "DepotMesh.h"  // Meshkeep: MyMesh plus the depot hooks
 #include "depot.h"      // Meshkeep
 #include "glue.h"       // Meshkeep
+#include "manager.h"    // Meshkeep: WiFi access point
 
 #ifdef ETHERNET_ENABLED
   #define ETHERNET_CLI_BANNER "MeshCore Repeater CLI"
@@ -118,6 +119,8 @@ void setup() {
   ui_task.begin(the_mesh.getNodePrefs(), FIRMWARE_BUILD_DATE, FIRMWARE_VERSION, "< Repeater >");
 #endif
 
+  mkw_begin(MKW_DEPOT, false, mk_depot_wifi_channel);  // Meshkeep: access point on demand
+
 #ifdef ETHERNET_ENABLED
   ethernet_start_task();
 #endif
@@ -181,8 +184,9 @@ void loop() {
       the_mesh.handleCommand(0, command, reply);
     }
 #else
-    if (!mk_depot_command(command))  // Meshkeep: "meshkeep status"
-    the_mesh.handleCommand(0, command, reply);  // NOTE: there is no sender_timestamp via serial!
+    if (!mk_depot_command(command) &&  // Meshkeep: "meshkeep status"
+        !mkw_command(command, MKW_LINK_SERIAL, reply, sizeof(reply)))  // Meshkeep: wifi commands
+    the_mesh.MyMesh::handleCommand(0, command, reply);  // Meshkeep: MyMesh::, past the remote admin hook. NOTE: there is no sender_timestamp via serial!
 #endif
     if (reply[0]) {
       Serial.print("  -> "); Serial.println(reply);
@@ -223,9 +227,11 @@ void loop() {
 
   the_mesh.loop();
   mk_depot_loop();        // Meshkeep
+  mkw_loop();             // Meshkeep
   the_mesh.feedDepot();   // Meshkeep
   sensors.loop();
 #ifdef DISPLAY_CLASS
+  if (!mkw_display(&display))  // Meshkeep: SSID, password and address while the access point is on
   ui_task.loop();
 #endif
   rtc_clock.tick();
