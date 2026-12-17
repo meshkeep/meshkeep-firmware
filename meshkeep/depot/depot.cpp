@@ -440,14 +440,21 @@ static bool finish_wipe() {
 
 // DEPOT_RESET: the flag and the record deletions are durable before the
 // answer; the bulk erase follows, and a power cut during it is finished at
-// the next boot.
+// the next boot. Without the flag nothing would finish it, so then the erase
+// comes first and the answer after.
 static void wipe_and_reboot(const uint8_t *frame, size_t len) {
   static const uint8_t flag = 1;
-  if (!fs_ok || !fs_write(WIPE_FLAG, &flag, 1)) Serial.println("meshkeep: reset flag not written");
+  bool flagged = fs_ok && fs_write(WIPE_FLAG, &flag, 1);
   rec_wipe();
+  bool done = false;
+  if (!flagged) {
+    Serial.println("meshkeep: reset flag not written, wiping before the answer");
+    done = finish_wipe();
+  }
   send_frame(frame, len);
   Serial.flush();
-  if (!finish_wipe()) Serial.println("meshkeep: reset incomplete, finishing at boot");
+  if (flagged) done = finish_wipe();
+  if (!done) Serial.println(flagged ? "meshkeep: reset incomplete, finishing at boot" : "meshkeep: reset incomplete");
   delay(100);
   reboot_now();
 }
