@@ -317,6 +317,71 @@ static bool rec_put(const uint8_t key[MK_KEY_LEN], const uint8_t *value, size_t 
   return true;
 }
 
+// ---- Ceiling copies (microSD) ----
+// A card can lose a run of trailing synced records, so the core saves each
+// ceiling raise here first, in a keyed record in internal flash (depot-store.md,
+// Writing). The core never sees these records: class CEIL_CLASS is the
+// firmware's own and is skipped at restore. Key: class, kind (0 time, 1 send),
+// slot, epoch (LE), zeros. Value: the ceiling, 4 bytes LE.
+#if defined(MESHKEEP_STORE_SD)
+static const uint8_t CEIL_CLASS = 0xC0;
+static mk_ceiling_ops ceil_ops;
+
+static void ceil_key(uint8_t kind, uint8_t slot, uint16_t epoch, uint8_t key[MK_KEY_LEN]) {
+  memset(key, 0, MK_KEY_LEN);
+  key[0] = CEIL_CLASS;
+  key[1] = kind;
+  key[2] = slot;
+  key[3] = (uint8_t)epoch;
+  key[4] = (uint8_t)(epoch >> 8);
+}
+
+static uint32_t ceil_get(const uint8_t key[MK_KEY_LEN]) {
+  rec_entry *e = rec_find(key, false);
+  if (e == NULL) return 0;
+  char path[48];
+  rec_path(key, e->slot, path, sizeof path);
+  size_t n = 0;
+  uint32_t seq;
+  uint8_t k[MK_KEY_LEN];
+  const uint8_t *v;
+  size_t len;
+  if (!fs_read(path, file_buf, sizeof file_buf, &n) || !mk_rec_decode(file_buf, n, &seq, k, &v, &len) || len != 4) return 0;
+  return (uint32_t)v[0] | (uint32_t)v[1] << 8 | (uint32_t)v[2] << 16 | (uint32_t)v[3] << 24;
+}
+
+static bool ceil_put(const uint8_t key[MK_KEY_LEN], uint32_t value) {
+  if (value <= ceil_get(key)) return true;  // only ever the highest
+  uint8_t v[4] = {(uint8_t)value, (uint8_t)(value >> 8), (uint8_t)(value >> 16), (uint8_t)(value >> 24)};
+  return rec_put(key, v, sizeof v);
+}
+
+static uint32_t on_ceil_time(void *) {
+  uint8_t key[MK_KEY_LEN];
+  ceil_key(0, 0, 0, key);
+  return ceil_get(key);
+}
+
+static uint32_t on_ceil_send(void *, uint8_t slot, uint16_t epoch) {
+  uint8_t key[MK_KEY_LEN];
+  ceil_key(1, slot, epoch, key);
+  return ceil_get(key);
+}
+
+static int32_t on_ceil_save(void *, uint32_t time_s, uint8_t has_send, uint8_t slot, uint16_t epoch, uint32_t send) {
+  uint8_t key[MK_KEY_LEN];
+  ceil_key(0, 0, 0, key);
+  if (!ceil_put(key, time_s)) return -1;
+  if (has_send) {
+    ceil_key(1, slot, epoch, key);
+    if (!ceil_put(key, send)) return -1;
+  }
+  return 0;
+}
+#else
+static const uint8_t CEIL_CLASS = 0xC0;
+#endif
+
 // Loads every record file into the table, newest copy of each key.
 static void rec_load() {
   memset(recs, 0, sizeof recs);
@@ -358,6 +423,7 @@ static void rec_restore() {
     const uint8_t *v;
     size_t len;
     if (!fs_read(path, file_buf, sizeof file_buf, &n) || !mk_rec_decode(file_buf, n, &seq, key, &v, &len)) continue;
+    if (key[0] == CEIL_CLASS) continue;  // the firmware's own, not the core's
     int32_t r = mk_restore(core, key, v, len);
     // A newer record is kept for the firmware that wrote it; mk_start then
     // refuses and says so.
@@ -365,16 +431,16 @@ static void rec_restore() {
   }
 }
 
-// DEPOT_RESET: records of classes 4 to 7 go, member records stay.
+// DEPOT_RESET: records of classes 4 to 7 and the ceiling copies go, member records stay.
 static bool rec_wipe() {
   bool ok = true;
   for (int i = 0; i < MAX_RECORDS; i++) {
-    if (recs[i].used && recs[i].key[0] >= 4 && recs[i].key[0] <= 7) ok = rec_put(recs[i].key, NULL, 0) && ok;
+    if (recs[i].used && ((recs[i].key[0] >= 4 && recs[i].key[0] <= 7) || recs[i].key[0] == CEIL_CLASS)) ok = rec_put(recs[i].key, NULL, 0) && ok;
   }
   // Strays the table did not hold, such as an older slot.
   fs_each([](const char *name) {
     int cls = mk_rec_name_class(name);
-    if (cls < 4 || cls > 7) return;
+    if ((cls < 4 || cls > 7) && cls != CEIL_CLASS) return;
     char path[48];
     snprintf(path, sizeof path, "%s/%s", MK_REC_DIR, name);
     fs_remove(path);
@@ -531,6 +597,13 @@ static bool start_core(const uint8_t own_prefix[4]) {
   p.store = &store;
   memcpy(p.own_prefix, own_prefix, 4);
   p.features = 0;  // no ESP-NOW in this build
+#if defined(MESHKEEP_STORE_SD)
+  // A card may lose trailing synced records: keep the ceilings in flash too.
+  ceil_ops.time = on_ceil_time;
+  ceil_ops.send = on_ceil_send;
+  ceil_ops.save = on_ceil_save;
+  p.ceiling = &ceil_ops;
+#endif
   int32_t r = mk_init(MK_ABI_MAJOR, MK_ABI_MINOR, &p, &core);
   if (r != MK_OK) {
     snprintf(off_reason, sizeof off_reason, "core init failed (%ld)", (long)r);
