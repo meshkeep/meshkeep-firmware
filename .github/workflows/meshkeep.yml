@@ -83,6 +83,11 @@ jobs:
           - { base: Heltec_v3_repeater, env: mk_depot_Heltec_v3, rust: esp32s3 }
           - { base: heltec_v4_repeater, env: mk_depot_heltec_v4, rust: esp32s3 }
           - { base: LilyGo_T3S3_sx1262_repeater, env: mk_depot_LilyGo_T3S3_sx1262, rust: esp32s3 }
+          # Bench images: the depot on the bench radio settings (meshkeep/depot/bench.h).
+          - { base: RAK_4631_repeater, env: mk_depot_RAK_4631_bench, rust: nrf52, bench: '869.462' }
+          - { base: Heltec_v3_repeater, env: mk_depot_Heltec_v3_bench, rust: esp32s3, bench: '869.462' }
+          - { base: heltec_v4_repeater, env: mk_depot_heltec_v4_bench, rust: esp32s3, bench: '869.462' }
+          - { base: LilyGo_T3S3_sx1262_repeater, env: mk_depot_LilyGo_T3S3_sx1262_bench, rust: esp32s3, bench: '869.462' }
     steps:
       - uses: actions/checkout@v6
         with:
@@ -127,6 +132,12 @@ jobs:
           sed -n '/^Dependency Graph/,/^Building/p' core.log > deps.txt
           grep -q '^|-- ' deps.txt
           if grep -iE 'ESPAsyncWebServer|AsyncTCP|AsyncElegantOTA' deps.txt; then exit 1; fi
+
+      # The UK channel (869.618) is a float constant in a plain depot image and must be
+      # absent from a bench image, which carries the whole bench banner instead.
+      - name: Radio defaults in the image
+        if: startsWith(matrix.env, 'mk_depot_')
+        run: python3 meshkeep/build/check_radio.py .pio/build/${{ matrix.env }}/firmware.elf ${{ matrix.bench && 'bench' || 'plain' }}
 
       - name: Sizes
         run: |

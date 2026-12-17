@@ -175,12 +175,40 @@ static void test_ceilings() {
   CHECK(mk_ceil_encode(&c, buf, sizeof buf) == MK_CEIL_VALUE_MAX);
 }
 
+static void test_heap() {
+  mk_heap h;
+  mk_heap_init(&h);
+  char b[96];
+  mk_heap_format(&h, b, sizeof b);
+  CHECK(strstr(b, "at start not checked") != nullptr);
+  h.start_free = 5000;
+  mk_heap_note(&h, 4000, 3000);
+  mk_heap_note(&h, 3500, 2000);
+  mk_heap_note(&h, 3900, 2500);
+  int n = mk_heap_format(&h, b, sizeof b);
+  CHECK(strcmp(b, "heap free 3900, largest 2500, min 3500, at start 5000") == 0);
+  CHECK(n == (int)strlen(b));
+  // A platform minimum below every sample is kept; an unset one reads as the current figure.
+  h.min_free = 100;
+  mk_heap_format(&h, b, sizeof b);
+  CHECK(strstr(b, "min 100,") != nullptr);
+  mk_heap_init(&h);
+  h.free_now = 7;
+  mk_heap_format(&h, b, sizeof b);
+  CHECK(strstr(b, "free 7,") != nullptr && strstr(b, "min 7,") != nullptr);
+  // Truncates inside the buffer.
+  char s[8];
+  mk_heap_format(&h, s, sizeof s);
+  CHECK(strlen(s) == 7);
+}
+
 int main() {
   test_frames();
   test_records();
   test_budget();
   test_priorities();
   test_ceilings();
+  test_heap();
   if (failures) {
     printf("%d failed\n", failures);
     return 1;

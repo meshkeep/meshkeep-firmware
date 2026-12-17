@@ -54,7 +54,21 @@ ESP32 depot envs define `DISABLE_WIFI_OTA` and leave out upstream's OTA librarie
 
 ### CLI
 
-`meshkeep status` prints the store (device, space used, state, running time, heap) and one line per channel: channel hash, depot ID, epoch, packets held, age of the oldest, state.
+`meshkeep status` prints the store (device, space used, state, running time, heap use against the budget), one line of system heap, and one line per channel: channel hash, depot ID, epoch, packets held, age of the oldest, state. The heap line reads `heap free N, largest N, min N, at start N`: free now, the largest free block, the lowest free figure since boot, and the free heap the start check saw (also on the `depot on` and `depot off` boot lines). On ESP32 these are `heap_caps_get_free_size`, `heap_caps_get_largest_free_block` and `heap_caps_get_minimum_free_size` (8-bit capable, PSRAM included). On nRF52 free and largest are both the gap between the break and `__HeapLimit`, the figure the start check uses (memory freed inside the heap is not counted), and min is the lowest reading taken in the main loop.
+
+## Bench images
+
+`mk_depot_<board>_bench` (all four depot boards) extend the depot envs with `[meshkeep_bench]` in `meshkeep/platformio.ini`. They boot on the bench radio settings from build flags alone: 869.462 MHz, 62.5 kHz, SF 8, CR 4/8, TX power -9 (the SX1262 minimum and the floor upstream's CLI clamps to). The Heltec V4's amplifier follows the SX1262 setting: at -9 expect about -3 to +3 dBm conducted (extrapolated from the measurements in meshcore-dev/MeshCore#1708; the V3 gives about -9 dBm), so read V4 bench logs with that in mind, repeat off, no boot advert, no periodic adverts.
+
+Stored prefs cannot override them. `DepotMesh::begin` (bench builds only, `bench.h`) runs upstream's `begin`, then writes the build's radio, repeat and advert settings over the loaded prefs and applies them to the radio before the loop starts, so a board with old prefs that cannot be erased (nRF52) still boots on the bench settings. The prefs file is not rewritten by the boot (a later `set` saves it, with the bench values). `set radio` and `set freq` only apply after a reboot, which restores the bench values, so they change nothing; `set repeat on` and the advert interval settings last until the next reboot. `get radio`, `get tx` and `get repeat` show the bench values, and the boot prints a line starting `meshkeep: bench radio`. No upstream file changes: `main.cpp` (already a marked copy) prints that line, and `ENABLE_ADVERT_ON_BOOT=0` drops the boot advert.
+
+`tempradio` and `set tx` are refused (`ERR: refused on a bench image`) on serial and over remote admin. What can still change the radio or transmit, all deliberate operator actions: `advert`, `advert.zerohop` and `discover.neighbors` send at once on the bench settings; the stock companion bench build takes `CMD_SET_RADIO_PARAMS` and `CMD_SET_RADIO_TX_POWER` from the app until reboot and `CMD_SEND_SELF_ADVERT` sends on the bench settings; reflashing a non-bench image;.
+
+Bench images are never released: `bench.h` fails the build with `MESHKEEP_RELEASE`, with the boot advert on, or with a TX power other than -9, and the workflow builds them only on branch runs. CI (`meshkeep/build/check_radio.py`) checks each bench ELF holds the whole boot banner and no 869.618 float constant, and each plain depot ELF holds one. `meshkeep/test/bench_test.cpp` checks the forced settings, built with the flags read from `[meshkeep_bench]`.
+
+### Stock companion
+
+`meshkeep/bench/build-stock-companion.sh [env]` builds meshcore-dev's companion at a2921870 (default env `WioTrackerL1_companion_radio_usb`) from a temporary worktree with the same flags and `meshkeep/bench/stock-companion-bench.patch`, which applies the build's radio settings after stored prefs load (5 assignments in `examples/companion_radio/MyMesh.cpp`, only under `MESHKEEP_BENCH`). The patch is not applied to this repository. The companion sends no advert by itself and has no repeat setting.
 
 ## WiFi (ESP32)
 
