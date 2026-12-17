@@ -2,6 +2,7 @@
 
 #include "depot.h"
 #include "glue.h"
+#include "manager.h"
 
 // A depot packet that has left the queue without logTx or logTxFail (dropped
 // by the dispatcher) stops holding the next one back after this long.
@@ -52,4 +53,10 @@ void DepotMesh::feedDepot() {
   sendPacket(pkt, mk_tx_priority(cls), 0);
   _mk_pending = pkt;
   _mk_pending_at = now;
+}
+
+void DepotMesh::handleCommand(uint32_t sender_timestamp, char *command, char *reply) {
+  // The reply buffer is 160 bytes on serial and more over LoRa.
+  if (mkw_command(command, MKW_LINK_LORA, reply, 160)) return;
+  MyMesh::handleCommand(sender_timestamp, command, reply);
 }
