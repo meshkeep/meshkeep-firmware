@@ -10,7 +10,7 @@ These are the only differences from upstream outside `meshkeep/`. Check with `gi
 
 | File | Change |
 |---|---|
-| `README.md` | Meshkeep section on top; upstream's text below it unchanged |
+| `README.md` | upstream's intro replaced by a Meshkeep section; the rest unchanged |
 | `.gitmodules` | the `meshkeep/core` submodule |
 | `.github/workflows/meshkeep.yml` | new: Meshkeep builds |
 | `.github/workflows/meshkeep-release.yml` | new: Meshkeep releases ([RELEASE.md](RELEASE.md)) |
