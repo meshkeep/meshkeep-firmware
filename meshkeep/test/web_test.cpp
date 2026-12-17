@@ -61,13 +61,18 @@ static int server_open(fake_server *s, int fd, uint8_t netif, uint64_t now) {
     server_close(s, fd);
     return -1;
   }
-  mkws_open(&s->table, slot, fd, mkws_transport(netif), now);
+  uint8_t stale;
+  if (mkws_open(&s->table, slot, fd, mkws_transport(netif), now, &stale)) {
+    s->core.ends++;  // the session left by a close the loop never saw
+    s->core.end_transport = stale;
+    s->core.end_client = (uint8_t)slot;
+  }
   return slot;
 }
 
 static void server_frame(fake_server *s, int fd, uint8_t op, bool fin, size_t len, uint64_t now) {
   int slot = mkws_slot_of(&s->gate, fd);
-  switch (mkws_classify(&s->gate, slot, op, fin, len)) {
+  switch (mkws_classify(slot, op, fin, len)) {
     case MKWS_DELIVER:
       if (mkws_heard(&s->table, slot, now)) {
         s->core.frames++;
@@ -116,24 +121,73 @@ static void test_frames() {
   server_frame(&s, 5, OP_CONT, false, 10, 8);
   server_frame(&s, 5, OP_CONT, true, 10, 9);
   CHECK(s.core.frames == 2 && s.pongs == 1);
-  CHECK(!s.gate.frag[0]);
   server_frame(&s, 5, OP_BIN, true, 7, 10);
   CHECK(s.core.frames == 3 && s.core.last_len == 7);
   // Text in fragments too.
   server_frame(&s, 5, OP_TEXT, false, 10, 11);
-  CHECK(s.gate.frag[0]);
   server_frame(&s, 5, OP_CONT, true, 10, 12);
-  CHECK(!s.gate.frag[0] && s.core.frames == 3);
+  CHECK(s.core.frames == 3);
   // Too large to skip: the socket closes and the session ends.
   server_frame(&s, 5, OP_BIN, true, MKWS_READ_MAX + 1, 13);
   CHECK(s.closed[5] && s.core.ends == 1);
-  // A ping over 125 bytes breaks RFC 6455.
-  mkws_gate g;
-  mkws_admit_init(&g);
-  CHECK(mkws_admit(&g, 3) == 0);
-  CHECK(mkws_classify(&g, 0, OP_PING, true, 126) == MKWS_TOO_BIG);
-  CHECK(mkws_classify(&g, 0, 0x3, true, 4) == MKWS_DROP);  // reserved opcode
-  CHECK(mkws_classify(&g, -1, OP_BIN, true, 4) == MKWS_TOO_BIG);  // not admitted
+  CHECK(mkws_classify(0, 0x3, true, 4) == MKWS_DROP);       // reserved opcode
+  CHECK(mkws_classify(-1, OP_BIN, true, 4) == MKWS_TOO_BIG);  // not admitted
+}
+
+// Control frames are at most 125 bytes (RFC 6455 5.5): a larger ping, pong
+// or close never reaches the read buffer, it closes the socket. Nothing
+// read can exceed MKWS_READ_MAX, the buffer's size.
+static void test_control_limits() {
+  const uint8_t ops[] = {OP_PING, OP_PONG, OP_CLOSE, 0xB};
+  for (size_t i = 0; i < sizeof ops; i++) {
+    CHECK(mkws_classify(0, ops[i], true, MKWS_CONTROL_MAX) != MKWS_TOO_BIG);
+    CHECK(mkws_classify(0, ops[i], true, MKWS_CONTROL_MAX + 1) == MKWS_TOO_BIG);
+    CHECK(mkws_classify(0, ops[i], true, 70000) == MKWS_TOO_BIG);
+  }
+  for (uint8_t op = 0; op < 16; op++) {
+    for (size_t len = MKWS_READ_MAX - 1; len <= MKWS_READ_MAX + 2; len++) {
+      int k = mkws_classify(0, op, true, len);
+      CHECK(k == MKWS_TOO_BIG || len <= MKWS_READ_MAX);
+    }
+  }
+  // An oversize pong closes the socket and ends the session.
+  fake_server s;
+  server_init(&s);
+  server_open(&s, 4, 1, 0);
+  server_frame(&s, 4, OP_PONG, true, 2000, 1);
+  CHECK(s.closed[4] && s.core.ends == 1);
+}
+
+// A close the loop never saw must not hand that session to the next socket
+// in the slot.
+static void test_lost_close() {
+  fake_server s;
+  server_init(&s);
+  CHECK(server_open(&s, 4, 1, 0) == 0);
+  // The socket goes; the server task frees the slot but the loop misses it.
+  mkws_release(&s.gate, 4);
+  CHECK(server_open(&s, 9, 1, 10) == 0);
+  CHECK(s.core.ends == 1 && s.core.end_transport == MKWS_TRANSPORT_OWN_AP && s.core.end_client == 0);
+  CHECK(mkws_route(&s.table, MKWS_TRANSPORT_OWN_AP, 0) == 9);
+  CHECK(mkws_count(&s.table) == 1);
+  // A first open ends nothing.
+  CHECK(server_open(&s, 11, 2, 20) == 1);
+  CHECK(s.core.ends == 1);
+}
+
+static void test_queue_and_clients() {
+  // Frames leave room for every open and close the slots can owe.
+  CHECK(!mkws_frame_room(0));
+  CHECK(!mkws_frame_room(MKWS_EVENT_RESERVE));
+  CHECK(mkws_frame_room(MKWS_EVENT_RESERVE + 1));
+  // One client address holds at most 4 of httpd's 7 sockets.
+  const uint32_t peers[] = {0x0204a8c0, 0x0204a8c0, 0x0304a8c0, 0x0204a8c0};
+  CHECK(mkws_client_ok(peers, 3, 0x0204a8c0));
+  CHECK(mkws_client_ok(peers, 4, 0x0204a8c0));  // 3 held: one more
+  const uint32_t full[] = {0x0204a8c0, 0x0204a8c0, 0x0204a8c0, 0x0204a8c0, 0x0304a8c0};
+  CHECK(!mkws_client_ok(full, 5, 0x0204a8c0));
+  CHECK(mkws_client_ok(full, 5, 0x0304a8c0));
+  CHECK(mkws_client_ok(full, 0, 0x0204a8c0));
 }
 
 static void test_sessions() {
@@ -172,7 +226,8 @@ static void test_sessions() {
 static void test_keepalive() {
   mkws_table t;
   mkws_table_init(&t);
-  mkws_open(&t, 0, 4, MKWS_TRANSPORT_OWN_AP, 1000);
+  uint8_t stale;
+  CHECK(!mkws_open(&t, 0, 4, MKWS_TRANSPORT_OWN_AP, 1000, &stale));
   int slot = -1;
   CHECK(mkws_due(&t, 1000 + MKWS_PING_MS - 1, &slot) == MKWS_ACT_NONE);
   CHECK(mkws_due(&t, 1000 + MKWS_PING_MS, &slot) == MKWS_ACT_PING && slot == 0);
@@ -195,6 +250,9 @@ int main() {
   test_frames();
   test_sessions();
   test_keepalive();
+  test_control_limits();
+  test_lost_close();
+  test_queue_and_clients();
   if (failures) {
     printf("%d failed\n", failures);
     return 1;

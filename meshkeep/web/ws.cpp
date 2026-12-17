@@ -10,10 +10,7 @@ uint8_t mkws_transport(uint8_t netif) {
 // ---- Server task ----
 
 void mkws_admit_init(struct mkws_gate *a) {
-  for (int i = 0; i < MKWS_MAX; i++) {
-    a->fd[i] = -1;
-    a->frag[i] = false;
-  }
+  for (int i = 0; i < MKWS_MAX; i++) a->fd[i] = -1;
 }
 
 int mkws_admit(struct mkws_gate *a, int fd) {
@@ -21,7 +18,6 @@ int mkws_admit(struct mkws_gate *a, int fd) {
   for (int i = 0; i < MKWS_MAX; i++) {
     if (a->fd[i] < 0) {
       a->fd[i] = fd;
-      a->frag[i] = false;
       return i;
     }
   }
@@ -38,45 +34,42 @@ int mkws_slot_of(const struct mkws_gate *a, int fd) {
 
 int mkws_release(struct mkws_gate *a, int fd) {
   int i = mkws_slot_of(a, fd);
-  if (i >= 0) {
-    a->fd[i] = -1;
-    a->frag[i] = false;
-  }
+  if (i >= 0) a->fd[i] = -1;
   return i;
 }
 
-enum { OP_CONTINUE = 0x0, OP_TEXT = 0x1, OP_BINARY = 0x2, OP_CLOSE = 0x8, OP_PING = 0x9, OP_PONG = 0xA };
+enum { OP_BINARY = 0x2, OP_CLOSE = 0x8, OP_PING = 0x9, OP_PONG = 0xA };
 
-int mkws_classify(struct mkws_gate *a, int slot, uint8_t opcode, bool fin, size_t len) {
+int mkws_classify(int slot, uint8_t opcode, bool fin, size_t len) {
   if (slot < 0 || slot >= MKWS_MAX) return MKWS_TOO_BIG;  // not admitted: close
-  switch (opcode) {
-    case OP_PING:
-      return len <= 125 ? MKWS_PING : MKWS_TOO_BIG;  // RFC 6455: control payloads are at most 125
-    case OP_PONG:
-      return MKWS_PONG;
-    case OP_CLOSE:
-      return MKWS_CLOSE;
-    default:
-      break;
+  if (opcode >= 0x8) {  // control frames
+    if (len > MKWS_CONTROL_MAX) return MKWS_TOO_BIG;
+    switch (opcode) {
+      case OP_PING:
+        return MKWS_PING;
+      case OP_PONG:
+        return MKWS_PONG;
+      case OP_CLOSE:
+        return MKWS_CLOSE;
+      default:
+        return MKWS_DROP;
+    }
   }
   if (len > MKWS_READ_MAX) return MKWS_TOO_BIG;
-  switch (opcode) {
-    case OP_CONTINUE:
-      if (fin) a->frag[slot] = false;
-      return MKWS_DROP;
-    case OP_TEXT:
-      a->frag[slot] = !fin;
-      return MKWS_DROP;
-    case OP_BINARY:
-      if (!fin) {
-        a->frag[slot] = true;
-        return MKWS_DROP;
-      }
-      a->frag[slot] = false;
-      return len >= 1 && len <= MKWS_FRAME_MAX ? MKWS_DELIVER : MKWS_DROP;
-    default:
-      return MKWS_DROP;
-  }
+  // Continuations and text are dropped; so is a binary frame without FIN,
+  // and the continuations after it.
+  if (opcode != OP_BINARY || !fin) return MKWS_DROP;
+  return len >= 1 && len <= MKWS_FRAME_MAX ? MKWS_DELIVER : MKWS_DROP;
+}
+
+bool mkws_client_ok(const uint32_t *peers, size_t n, uint32_t peer) {
+  unsigned held = 0;
+  for (size_t i = 0; i < n; i++) held += peers[i] == peer ? 1 : 0;
+  return held < MKWS_PER_CLIENT;
+}
+
+bool mkws_frame_room(unsigned spaces) {
+  return spaces > MKWS_EVENT_RESERVE;
 }
 
 // ---- Loop task ----
@@ -86,15 +79,18 @@ void mkws_table_init(struct mkws_table *t) {
   for (int i = 0; i < MKWS_MAX; i++) t->s[i].fd = -1;
 }
 
-void mkws_open(struct mkws_table *t, int slot, int fd, uint8_t transport, uint64_t now) {
-  if (slot < 0 || slot >= MKWS_MAX) return;
+bool mkws_open(struct mkws_table *t, int slot, int fd, uint8_t transport, uint64_t now, uint8_t *stale_transport) {
+  if (slot < 0 || slot >= MKWS_MAX) return false;
   struct mkws_session *s = &t->s[slot];
+  bool stale = s->open;
+  if (stale) *stale_transport = s->transport;
   s->open = true;
   s->closing = false;
   s->fd = fd;
   s->transport = transport;
   s->heard = now;
   s->next_ping = now + MKWS_PING_MS;
+  return stale;
 }
 
 bool mkws_heard(struct mkws_table *t, int slot, uint64_t now) {

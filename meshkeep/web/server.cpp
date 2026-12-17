@@ -14,12 +14,13 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <lwip/sockets.h>
 #include <unistd.h>
 
 #include "manager.h"
 #include "page_gz.h"
 
-enum { EV_OPEN, EV_FRAME, EV_PONG, EV_CLOSE };
+enum { EV_OPEN, EV_FRAME, EV_CLOSE };
 
 struct event {
   uint8_t kind;
@@ -39,7 +40,6 @@ struct work {
 };
 
 static const int QUEUE_LEN = 8;
-static const TickType_t OPEN_CLOSE_WAIT = pdMS_TO_TICKS(50);
 
 static const mkweb_core *core_ops;
 static QueueHandle_t events;
@@ -49,6 +49,12 @@ static char etag[24];  // "<16 hex>" from the image's ELF SHA-256: the build ID
 // Server task only.
 static mkws_gate admit;
 static uint8_t rx_buf[MKWS_READ_MAX];
+
+// Set by the server task, taken by the loop: a pong per slot, never lost.
+static volatile bool pong_seen[MKWS_MAX];
+// While the loop stops the server, closes are not queued: it ends every
+// session itself, and a full queue must not hold the server task.
+static volatile bool stopping;
 
 // Loop task only.
 static mkws_table table;
@@ -65,10 +71,42 @@ static uint64_t now_ms() {
 
 // ---- Server task ----
 
-static void post(const event &e, TickType_t wait) {
-  if (xQueueSend(events, &e, wait) != pdTRUE && e.kind == EV_FRAME) {
-    // Dropped: the client resends after its timeout.
+// A frame only while the queue keeps room for every open and close; a
+// dropped frame is resent by the client after its timeout.
+static void post_frame(const event &e) {
+  if (mkws_frame_room((unsigned)uxQueueSpacesAvailable(events))) xQueueSend(events, &e, 0);
+}
+
+// Opens and closes are never lost: a lost close would hand its session,
+// unlock included, to the next socket in the slot.
+static void post_lossless(const event &e) {
+  xQueueSend(events, &e, portMAX_DELAY);
+}
+
+// The client's address, IPv4 or IPv4-mapped; 0 if neither.
+static uint32_t peer_of(int fd) {
+  struct sockaddr_storage ss;
+  socklen_t n = sizeof ss;
+  if (getpeername(fd, (struct sockaddr *)&ss, &n) != 0) return 0;
+  if (ss.ss_family == AF_INET) return ((struct sockaddr_in *)&ss)->sin_addr.s_addr;
+  if (ss.ss_family == AF_INET6) return mkw_v4_mapped((const uint8_t *)&((struct sockaddr_in6 *)&ss)->sin6_addr);
+  return 0;
+}
+
+// Every new connection: one client may hold at most MKWS_PER_CLIENT of the
+// 7 sockets, since LRU purge is off.
+static esp_err_t on_open(httpd_handle_t h, int fd) {
+  uint32_t peer = peer_of(fd);
+  if (peer == 0) return ESP_OK;
+  int fds[7];
+  size_t n = sizeof fds / sizeof fds[0];
+  if (httpd_get_client_list(h, &n, fds) != ESP_OK) return ESP_OK;
+  uint32_t peers[7];
+  size_t k = 0;
+  for (size_t i = 0; i < n && k < 7; i++) {
+    if (fds[i] != fd) peers[k++] = peer_of(fds[i]);
   }
+  return mkws_client_ok(peers, k, peer) ? ESP_OK : ESP_FAIL;
 }
 
 static void send_close(httpd_req_t *req, uint16_t code) {
@@ -96,7 +134,7 @@ static esp_err_t on_ws(httpd_req_t *req) {
     e.slot = (int8_t)slot;
     e.fd = fd;
     e.transport = mkws_transport(mkw_sock_netif(fd));
-    post(e, OPEN_CLOSE_WAIT);
+    post_lossless(e);
     return ESP_OK;
   }
 
@@ -104,11 +142,12 @@ static esp_err_t on_ws(httpd_req_t *req) {
   memset(&f, 0, sizeof f);
   if (httpd_ws_recv_frame(req, &f, 0) != ESP_OK) return ESP_FAIL;
   int slot = mkws_slot_of(&admit, fd);
-  int kind = mkws_classify(&admit, slot, (uint8_t)f.type, f.final, f.len);
+  int kind = mkws_classify(slot, (uint8_t)f.type, f.final, f.len);
   if (kind == MKWS_TOO_BIG) return ESP_FAIL;  // the server closes the socket
   if (f.len > 0) {
+    // The buffer's size, never the frame's: ESP-IDF refuses a longer frame.
     f.payload = rx_buf;
-    if (httpd_ws_recv_frame(req, &f, f.len) != ESP_OK) return ESP_FAIL;
+    if (httpd_ws_recv_frame(req, &f, sizeof rx_buf) != ESP_OK) return ESP_FAIL;
   }
   switch (kind) {
     case MKWS_DELIVER: {
@@ -119,7 +158,7 @@ static esp_err_t on_ws(httpd_req_t *req) {
       e.transport = 0;
       e.len = (uint8_t)f.len;
       memcpy(e.data, rx_buf, f.len);
-      post(e, 0);
+      post_frame(e);
       break;
     }
     case MKWS_PING: {
@@ -131,15 +170,9 @@ static esp_err_t on_ws(httpd_req_t *req) {
       httpd_ws_send_frame(req, &pong);
       break;
     }
-    case MKWS_PONG: {
-      event e;
-      memset(&e, 0, sizeof e);
-      e.kind = EV_PONG;
-      e.slot = (int8_t)slot;
-      e.fd = fd;
-      post(e, 0);
+    case MKWS_PONG:
+      pong_seen[slot] = true;
       break;
-    }
     case MKWS_CLOSE: {
       httpd_ws_frame_t c;
       memset(&c, 0, sizeof c);
@@ -158,13 +191,13 @@ static esp_err_t on_ws(httpd_req_t *req) {
 // closing the socket to it.
 static void on_close(httpd_handle_t, int fd) {
   int slot = mkws_release(&admit, fd);
-  if (slot >= 0) {
+  if (slot >= 0 && !stopping) {
     event e;
     memset(&e, 0, sizeof e);
     e.kind = EV_CLOSE;
     e.slot = (int8_t)slot;
     e.fd = fd;
-    post(e, OPEN_CLOSE_WAIT);
+    post_lossless(e);
   }
   close(fd);
 }
@@ -242,11 +275,14 @@ static void start() {
   mkws_admit_init(&admit);
   mkws_table_init(&table);
   xQueueReset(events);
+  for (int i = 0; i < MKWS_MAX; i++) pong_seen[i] = false;
+  stopping = false;
   httpd_config_t c = HTTPD_DEFAULT_CONFIG();
   c.server_port = 80;
   c.max_open_sockets = 7;  // 2 WebSockets and 5 fetches, within LWIP_MAX_SOCKETS less httpd's 3
   c.lru_purge_enable = false;  // a burst of fetches never closes a WebSocket
   c.max_uri_handlers = 4;
+  c.open_fn = on_open;
   c.close_fn = on_close;
   if (httpd_start(&server, &c) != ESP_OK) {
     server = NULL;
@@ -268,6 +304,7 @@ static void start() {
 }
 
 static void stop() {
+  stopping = true;
   httpd_stop(server);
   server = NULL;
   end_all();
@@ -292,19 +329,25 @@ void mkweb_loop() {
     uint8_t transport;
     switch (e.kind) {
       case EV_OPEN:
-        mkws_open(&table, e.slot, e.fd, e.transport, now);
+        if (mkws_open(&table, e.slot, e.fd, e.transport, now, &transport) && core_ops != NULL) {
+          core_ops->end(transport, (uint8_t)e.slot);  // a stale session never passes on
+        }
         break;
       case EV_FRAME:
         if (mkws_heard(&table, e.slot, now) && core_ops != NULL) {
           core_ops->rx(table.s[e.slot].transport, (uint8_t)e.slot, e.data, e.len);
         }
         break;
-      case EV_PONG:
-        mkws_heard(&table, e.slot, now);
-        break;
       case EV_CLOSE:
         if (mkws_close(&table, e.slot, &transport) && core_ops != NULL) core_ops->end(transport, (uint8_t)e.slot);
         break;
+    }
+  }
+
+  for (int i = 0; i < MKWS_MAX; i++) {
+    if (pong_seen[i]) {
+      pong_seen[i] = false;
+      mkws_heard(&table, i, now);
     }
   }
 

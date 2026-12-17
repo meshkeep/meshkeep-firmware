@@ -18,6 +18,9 @@
 #define MKWS_READ_MAX 1024     /* larger messages cannot be read to skip them: the socket closes */
 #define MKWS_CLOSE_BUSY 1013   /* a WebSocket beyond MKWS_MAX */
 #define MKWS_CLOSE_GONE 1001   /* no answer to pings */
+#define MKWS_CONTROL_MAX 125   /* RFC 6455 5.5: larger control frames close the socket */
+#define MKWS_PER_CLIENT 4      /* sockets one client address may hold, of httpd's 7 */
+#define MKWS_EVENT_RESERVE (2 * MKWS_MAX) /* queue room kept for opens and closes */
 #define MKWS_PING_MS 30000     /* a ping this often */
 #define MKWS_DEAD_MS 60000     /* closed after this long without an answer */
 
@@ -33,8 +36,7 @@ uint8_t mkws_transport(uint8_t netif);
 /* ---- Server task ---- */
 
 struct mkws_gate {
-  int fd[MKWS_MAX];    /* -1 when free */
-  bool frag[MKWS_MAX]; /* inside a fragmented message, which is dropped */
+  int fd[MKWS_MAX]; /* -1 when free */
 };
 
 void mkws_admit_init(struct mkws_gate *a);
@@ -58,10 +60,22 @@ enum mkws_kind {
   MKWS_TOO_BIG = 5, /* close the socket */
 };
 
-/* Sorts a received frame by opcode, FIN bit and payload length. Binary
- * messages of 1 to MKWS_FRAME_MAX bytes in one frame are delivered; text,
- * empty, oversize and fragmented messages are dropped. */
-int mkws_classify(struct mkws_gate *a, int slot, uint8_t opcode, bool fin, size_t len);
+/* Sorts a received frame of socket `slot` (-1 if not admitted) by opcode,
+ * FIN bit and payload length. Binary messages of 1 to MKWS_FRAME_MAX bytes
+ * in one frame are delivered; text, empty, oversize and fragmented messages
+ * are dropped. A control frame over MKWS_CONTROL_MAX, or any frame over
+ * MKWS_READ_MAX, closes the socket. */
+int mkws_classify(int slot, uint8_t opcode, bool fin, size_t len);
+
+/* A new connection from `peer` may open while the other open sockets come
+ * from `peers` (n of them): one client holds at most MKWS_PER_CLIENT, so it
+ * cannot take all of httpd's sockets. */
+bool mkws_client_ok(const uint32_t *peers, size_t n, uint32_t peer);
+
+/* Whether a frame may be queued for the loop with `spaces` free in the
+ * queue. Opens and closes always have MKWS_EVENT_RESERVE left for them, and
+ * wait for room rather than be lost. */
+bool mkws_frame_room(unsigned spaces);
 
 /* ---- Loop task ---- */
 
@@ -80,7 +94,10 @@ struct mkws_table {
 
 void mkws_table_init(struct mkws_table *t);
 
-void mkws_open(struct mkws_table *t, int slot, int fd, uint8_t transport, uint64_t now);
+/* A socket opened in `slot`. True if a session was still open there (its
+ * close not yet seen), with its transport: end that core session first, so
+ * the new socket never inherits it. */
+bool mkws_open(struct mkws_table *t, int slot, int fd, uint8_t transport, uint64_t now, uint8_t *stale_transport);
 
 /* A frame or pong from `slot`. False if no session is open there: drop the
  * frame. */
