@@ -39,6 +39,9 @@ int main() {
   CHECK(mk_bench_refuses("  01|set tx 22") && mk_bench_refuses("01| set tx 22") && mk_bench_refuses("ab|set tx 1"));
   CHECK(mk_bench_refuses("\tset tx 22") && mk_bench_refuses("SET TX 22") && mk_bench_refuses("Tempradio 1"));
   CHECK(mk_bench_refuses("set tx\t22") && mk_bench_refuses("tempradio\t1"));
+  CHECK(mk_bench_refuses("set repeat on") && mk_bench_refuses("01|set repeat on") && mk_bench_refuses("SET REPEAT ON"));
+  CHECK(mk_bench_refuses("set repeat off") && mk_bench_refuses("  01| set repeat on") && mk_bench_refuses("set repeat"));
+  CHECK(!mk_bench_refuses("get repeat") && !mk_bench_refuses("set repeatx on"));
   CHECK(!mk_bench_refuses("01|get tx") && !mk_bench_refuses("01|set txdelay 1"));
   CHECK(!mk_bench_refuses("set txdelay 1") && !mk_bench_refuses("set radio 869.5,62.5,8,8"));
   CHECK(!mk_bench_refuses("get tx") && !mk_bench_refuses("meshkeep status") && !mk_bench_refuses(""));

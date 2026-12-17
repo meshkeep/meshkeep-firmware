@@ -96,16 +96,24 @@ static void load_pwd() {
 
 // ---- Access point ----
 
-// The AP has no route out and no DNS. Offer neither, so a phone keeps its
-// internet on mobile data and uses the AP for 192.168.4.0/24 only.
+// The AP has no route out and no DNS server. Offer no router, so a phone keeps
+// its internet on mobile data and uses the AP for 192.168.4.0/24 only.
+// Option 6 (DNS) cannot be left out: in ESP-IDF 4.4.x (Arduino-ESP32 2.0.17,
+// espressif32@6.11.0) add_offer_options in dhcpserver.c always writes it. With
+// ESP_NETIF_DOMAIN_NAME_SERVER off it carries the AP's own address (this is the
+// 192.168.4.1 a client sees); with it on, the address set by
+// esp_netif_set_dns_info, 0.0.0.0 if none. softAPConfig has no DNS argument and
+// never touches it. So the AP's own address stays: nothing listens on UDP 53,
+// the client gets an immediate ICMP refusal and falls back, and with no router
+// it has no path for DNS anyway. Spec: web-interface.md "no DNS" means no DNS
+// server, not no option 6.
 static bool ap_dhcp_local_only() {
   esp_netif_t *netif = esp_netif_get_handle_from_ifkey("WIFI_AP_DEF");
   if (netif == NULL) return false;
-  uint8_t off = 0;  // clears OFFER_ROUTER / OFFER_DNS
+  uint8_t off = 0;  // clears OFFER_ROUTER
   esp_netif_dhcps_stop(netif);
   bool ok = esp_netif_dhcps_option(netif, ESP_NETIF_OP_SET, ESP_NETIF_ROUTER_SOLICITATION_ADDRESS, &off, sizeof off) ==
-                ESP_OK &&
-            esp_netif_dhcps_option(netif, ESP_NETIF_OP_SET, ESP_NETIF_DOMAIN_NAME_SERVER, &off, sizeof off) == ESP_OK;
+            ESP_OK;
   return esp_netif_dhcps_start(netif) == ESP_OK && ok;
 }
 
