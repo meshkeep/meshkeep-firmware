@@ -28,5 +28,9 @@ void mk_depot_session_end();
 // The WiFi channel for the access point: the depot's ESP-NOW channel, else 1.
 uint8_t mk_depot_wifi_channel();
 
+// The core's side of the /mk WebSocket, for mkweb_begin.
+struct mkweb_core;
+const mkweb_core *mk_depot_web();
+
 // A CLI line starting "meshkeep". Prints its answer; returns true if handled.
 bool mk_depot_command(const char *line);

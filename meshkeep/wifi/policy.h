@@ -123,9 +123,11 @@ uint32_t mkw_v4_mapped(const uint8_t a[16]);
 
 /* ---- Heap ---- */
 
-/* Internal heap the access point and lwIP take once up. Provisional until
- * the bench measures it. */
-#define MKW_AP_HEAP (48u * 1024)
+/* Internal heap the access point takes once up with the web server and two
+ * WebSockets: the WiFi driver and lwIP (about 48 KB), httpd's task and
+ * queues (about 6 KB), and 7 sockets with their buffers (about 10 KB).
+ * Provisional until the bench measures it. */
+#define MKW_AP_HEAP (64u * 1024)
 
 /* Whether the access point may start: it must leave `reserve` free. */
 bool mkw_ap_heap_ok(size_t free_internal, size_t reserve);
