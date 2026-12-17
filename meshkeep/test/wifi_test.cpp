@@ -321,6 +321,69 @@ static void test_netif() {
   CHECK(mkw_v4_mapped(v6) == 0);
 }
 
+// ---- Follow-ups: heap, CLI before begin, screen, channel ----
+
+static void test_heap() {
+  const size_t reserve = 64 * 1024;
+  CHECK(mkw_ap_heap_ok(reserve + MKW_AP_HEAP, reserve));
+  CHECK(!mkw_ap_heap_ok(reserve + MKW_AP_HEAP - 1, reserve));
+  CHECK(!mkw_ap_heap_ok(0, 0));
+}
+
+static void test_cli_route() {
+  mkw_req r;
+  // Before the manager has begun, a secret over an untrusted link is still refused.
+  const char *secrets[] = {"get wifi.ap.pwd", "set wifi.ap.pwd abcdefgh", "get wifi.pwd", "set wifi.pwd x"};
+  for (size_t i = 0; i < 4; i++) {
+    CHECK(mkw_cli_route(mkw_cli_parse(secrets[i], MKW_LINK_TCP, &r), false) == MKW_ROUTE_REPLY);
+    CHECK(mkw_cli_route(mkw_cli_parse(secrets[i], MKW_LINK_WS, &r), false) == MKW_ROUTE_REPLY);
+    CHECK(mkw_cli_route(mkw_cli_parse(secrets[i], MKW_LINK_TCP, &r), true) == MKW_ROUTE_REPLY);
+  }
+  // Everything else waits for the manager.
+  CHECK(mkw_cli_route(mkw_cli_parse("get wifi.ap.pwd", MKW_LINK_SERIAL, &r), false) == MKW_ROUTE_PASS);
+  CHECK(mkw_cli_route(mkw_cli_parse("get wifi.ap.pwd", MKW_LINK_SERIAL, &r), true) == MKW_ROUTE_RUN);
+  CHECK(mkw_cli_route(mkw_cli_parse("wifi on", MKW_LINK_LORA, &r), false) == MKW_ROUTE_PASS);
+  CHECK(mkw_cli_route(mkw_cli_parse("wifi on", MKW_LINK_LORA, &r), true) == MKW_ROUTE_RUN);
+  CHECK(mkw_cli_route(mkw_cli_parse("wifi on 99", MKW_LINK_SERIAL, &r), true) == MKW_ROUTE_REPLY);
+  CHECK(mkw_cli_route(mkw_cli_parse("ver", MKW_LINK_TCP, &r), true) == MKW_ROUTE_PASS);
+  CHECK(mkw_cli_route(mkw_cli_parse("get wifi.pwd", MKW_LINK_SERIAL, &r), true) == MKW_ROUTE_PASS);
+}
+
+static void test_screen() {
+  mkw_screen s;
+  memset(&s, 0, sizeof s);
+  CHECK(!mkw_screen_tick(&s, 0));
+  mkw_screen_wake(&s, 1000);  // the access point starts
+  CHECK(mkw_screen_tick(&s, 1000 + MKW_SCREEN_MS - 1));
+  CHECK(!mkw_screen_tick(&s, 1000 + MKW_SCREEN_MS));
+  CHECK(!mkw_screen_tick(&s, 5 * MIN));
+  mkw_screen_wake(&s, 5 * MIN);  // a short press
+  CHECK(mkw_screen_tick(&s, 5 * MIN + 1));
+  mkw_screen_wake(&s, 5 * MIN + 15000);  // another extends it
+  CHECK(mkw_screen_tick(&s, 5 * MIN + 15000 + MKW_SCREEN_MS - 1));
+  CHECK(!mkw_screen_tick(&s, 5 * MIN + 15000 + MKW_SCREEN_MS));
+}
+
+static void test_channel() {
+  CHECK(mkw_channel(0) == 1 && mkw_channel(1) == 1 && mkw_channel(13) == 13 && mkw_channel(14) == 1);
+  mkw_chan c;
+  mkw_chan_start(&c, 6);
+  CHECK(!mkw_chan_update(&c, 1000, 6));
+  CHECK(!mkw_chan_update(&c, 2000, 11));  // changed: wait for the reply to go out
+  CHECK(!mkw_chan_update(&c, 2000 + MKW_CHANNEL_SETTLE_MS - 1, 11));
+  CHECK(mkw_chan_update(&c, 2000 + MKW_CHANNEL_SETTLE_MS, 11));
+  mkw_chan_start(&c, 11);  // restarted
+  CHECK(!mkw_chan_update(&c, 10000, 11));
+  // Changed and changed back before settling: no restart.
+  CHECK(!mkw_chan_update(&c, 20000, 3));
+  CHECK(!mkw_chan_update(&c, 21000, 11));
+  CHECK(!mkw_chan_update(&c, 30000, 11));
+  // An out-of-range setting means channel 1.
+  mkw_chan_start(&c, 1);
+  CHECK(!mkw_chan_update(&c, 40000, 0));
+  CHECK(!mkw_chan_update(&c, 50000, 200));
+}
+
 int main() {
   test_pwd_draw();
   test_pwd_valid();
@@ -336,6 +399,10 @@ int main() {
   test_cli_pwd_limits();
   test_cli_on_off();
   test_netif();
+  test_heap();
+  test_cli_route();
+  test_screen();
+  test_channel();
   if (failures) {
     printf("%d failed\n", failures);
     return 1;

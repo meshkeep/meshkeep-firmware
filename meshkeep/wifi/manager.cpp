@@ -8,6 +8,7 @@
 #include <Preferences.h>
 #include <WiFi.h>
 #include <bootloader_random.h>
+#include <esp_heap_caps.h>
 #include <esp_mac.h>
 #include <esp_system.h>
 #include <helpers/ui/DisplayDriver.h>
@@ -37,6 +38,9 @@ static bool ap_up;
 static char ssid[MKW_SSID_LEN + 1];
 static char pwd[MKW_PWD_MAX + 1];
 static uint8_t (*channel_of)();
+static size_t heap_reserve;
+static mkw_chan chan;
+static mkw_screen screen;
 static unsigned websockets;
 static uint64_t next_users;
 static bool screen_released;  // a long press gave the display back
@@ -92,8 +96,13 @@ static void load_pwd() {
 // ---- Access point ----
 
 static bool ap_start() {
-  uint8_t ch = channel_of != NULL ? channel_of() : 1;
-  if (ch < 1 || ch > 13) ch = 1;
+  size_t free_internal = heap_caps_get_free_size(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
+  if (!mkw_ap_heap_ok(free_internal, heap_reserve)) {
+    Serial.printf("meshkeep: access point not started, heap %u free, %u needed\r\n", (unsigned)free_internal,
+                  (unsigned)(heap_reserve + MKW_AP_HEAP));
+    return false;
+  }
+  uint8_t ch = mkw_channel(channel_of != NULL ? channel_of() : 1);
   WiFi.persistent(false);  // nothing of ours in the WiFi driver's NVS
   // WPA2-PSK, 192.168.4.1/24 with DHCP, at most 4 stations. No DNS server
   // and no captive portal. A companion's station, if joined, sets the
@@ -106,8 +115,10 @@ static bool ap_start() {
     return false;
   }
   ap_up = true;
+  mkw_chan_start(&chan, ch);
   screen_released = false;
   screen_dirty = true;
+  mkw_screen_wake(&screen, now_ms());
   next_users = 0;
   Serial.printf("meshkeep: access point on, %s, channel %u\r\n", ssid, (unsigned)ch);
   return true;
@@ -126,9 +137,10 @@ static void apply(uint64_t now) {
   if (!want && ap_up) ap_stop();
 }
 
-void mkw_begin(uint8_t r, bool enabled, uint8_t (*channel)()) {
+void mkw_begin(uint8_t r, bool enabled, uint8_t (*channel)(), size_t reserve) {
   role = r;
   channel_of = channel;
+  heap_reserve = reserve;
   uint8_t mac[6];
   esp_read_mac(mac, ESP_MAC_WIFI_SOFTAP);
   mkw_ssid(mac, ssid);
@@ -149,6 +161,7 @@ void mkw_loop() {
       mkw_policy_button(&policy, now);
       screen_released = false;
       screen_dirty = true;
+      mkw_screen_wake(&screen, now);
     } else if (ev == MKW_BTN_LONG) {
       screen_released = true;
     }
@@ -156,6 +169,12 @@ void mkw_loop() {
   if (ap_up && now >= next_users) {
     next_users = now + USERS_EVERY_MS;
     mkw_policy_users(&policy, now, WiFi.softAPgetStationNum() + websockets);
+    // DEPOT_SETTINGS takes effect at once: the access point follows a new
+    // ESP-NOW channel once the reply has had time to go out.
+    if (channel_of != NULL && mkw_chan_update(&chan, now, channel_of())) {
+      ap_stop();
+      if (!ap_start()) mkw_policy_off(&policy);
+    }
   }
   apply(now);
 }
@@ -185,7 +204,8 @@ static bool set_pwd(const char *p) {
 bool mkw_command(const char *line, uint8_t link, char *reply, size_t cap) {
   mkw_req r;
   uint8_t cmd = mkw_cli_parse(line, link, &r);
-  if (cmd == MKW_CMD_NONE || !begun || cap < 8) return false;
+  uint8_t route = mkw_cli_route(cmd, begun);
+  if (route == MKW_ROUTE_PASS || cap < 8) return false;
   if (r.prefix) {  // reflect "xx|", as the repeater does
     const char *p = line;
     while (*p == ' ') p++;
@@ -228,7 +248,7 @@ bool mkw_command(const char *line, uint8_t link, char *reply, size_t cap) {
       apply(now);
       snprintf(reply, cap, "OK - WiFi off");
       break;
-    default:  // MKW_CMD_REFUSED, MKW_CMD_BAD
+    default:  // MKW_CMD_REFUSED, MKW_CMD_BAD: MKW_ROUTE_REPLY
       snprintf(reply, cap, "%s", r.error);
       break;
   }
@@ -283,7 +303,15 @@ bool mkw_display(DisplayDriver *d) {
   if (!screen_owned) {
     screen_owned = true;
     screen_dirty = true;
+  }
+  // Blanks on upstream's timeout; a short press shows it again.
+  if (!mkw_screen_tick(&screen, now_ms())) {
+    if (d->isOn()) d->turnOff();
+    return true;
+  }
+  if (!d->isOn()) {
     d->turnOn();
+    screen_dirty = true;
   }
   if (screen_dirty) {
     screen_dirty = false;

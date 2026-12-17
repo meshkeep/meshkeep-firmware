@@ -571,10 +571,16 @@ static bool start_core(const uint8_t own_prefix[4]) {
              (unsigned long)device_blocks);
     return false;
   }
+  // On ESP32 the access point needs its share too, beside the core and MeshCore.
+#if defined(ESP32)
+  const size_t wifi_heap = MKW_AP_HEAP;
+#else
+  const size_t wifi_heap = 0;
+#endif
   size_t avail = free_heap();
-  if (avail < budget + MESHKEEP_HEAP_RESERVE) {
+  if (avail < budget + MESHKEEP_HEAP_RESERVE + wifi_heap) {
     snprintf(off_reason, sizeof off_reason, "heap too small: %u free, %u needed", (unsigned)avail,
-             (unsigned)(budget + MESHKEEP_HEAP_RESERVE));
+             (unsigned)(budget + MESHKEEP_HEAP_RESERVE + wifi_heap));
     return false;
   }
   store.block_count = MESHKEEP_STORE_BLOCKS;

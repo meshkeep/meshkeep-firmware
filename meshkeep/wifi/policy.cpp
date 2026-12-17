@@ -188,3 +188,54 @@ uint32_t mkw_v4_mapped(const uint8_t a[16]) {
   memcpy(&v, a + 12, 4);
   return v;
 }
+
+// ---- Heap ----
+
+bool mkw_ap_heap_ok(size_t free_internal, size_t reserve) {
+  return free_internal >= reserve + MKW_AP_HEAP;
+}
+
+// ---- CLI before the manager has begun ----
+
+uint8_t mkw_cli_route(uint8_t cmd, bool begun) {
+  if (cmd == MKW_CMD_NONE) return MKW_ROUTE_PASS;
+  if (cmd == MKW_CMD_REFUSED) return MKW_ROUTE_REPLY;
+  if (!begun) return MKW_ROUTE_PASS;
+  return cmd == MKW_CMD_BAD ? MKW_ROUTE_REPLY : MKW_ROUTE_RUN;
+}
+
+// ---- Display ----
+
+void mkw_screen_wake(struct mkw_screen *s, uint64_t now) {
+  s->lit = true;
+  s->off_at = now + MKW_SCREEN_MS;
+}
+
+bool mkw_screen_tick(struct mkw_screen *s, uint64_t now) {
+  if (s->lit && now >= s->off_at) s->lit = false;
+  return s->lit;
+}
+
+// ---- Channel ----
+
+uint8_t mkw_channel(uint8_t ch) {
+  return ch >= 1 && ch <= 13 ? ch : 1;
+}
+
+void mkw_chan_start(struct mkw_chan *c, uint8_t ch) {
+  c->running = mkw_channel(ch);
+  c->pending = false;
+  c->since = 0;
+}
+
+bool mkw_chan_update(struct mkw_chan *c, uint64_t now, uint8_t wanted) {
+  if (mkw_channel(wanted) == c->running) {
+    c->pending = false;
+    return false;
+  }
+  if (!c->pending) {
+    c->pending = true;
+    c->since = now;
+  }
+  return now - c->since >= MKW_CHANNEL_SETTLE_MS;
+}
