@@ -182,6 +182,20 @@ static size_t free_heap() {
 #endif
 }
 
+static mk_heap heap_fig;
+
+// Takes a reading. On nRF52 the largest block is the whole gap above the
+// break, and the minimum is the lowest reading seen (taken every loop pass).
+static void heap_read() {
+  size_t f = free_heap();
+#if defined(ESP32)
+  mk_heap_note(&heap_fig, f, heap_caps_get_largest_free_block(MALLOC_CAP_8BIT));
+  heap_fig.min_free = heap_caps_get_minimum_free_size(MALLOC_CAP_8BIT);
+#else
+  mk_heap_note(&heap_fig, f, f);
+#endif
+}
+
 // ---- Records ----
 // Keyed records as files under /mk, two slots each (glue.h). SPIFFS on
 // ESP32; on nRF52 a 32 KB LittleFS at 0xE5000, inside upstream's ExtraFS
@@ -578,7 +592,9 @@ static bool start_core(const uint8_t own_prefix[4]) {
   }
   // WiFi is not counted: the depot never stays off for it. The access point
   // keeps its own floor and does not start without room (meshkeep/wifi).
-  size_t avail = free_heap();
+  heap_read();
+  heap_fig.start_free = heap_fig.free_now;
+  size_t avail = heap_fig.free_now;
   if (avail < budget + MESHKEEP_HEAP_RESERVE) {
     snprintf(off_reason, sizeof off_reason, "heap too small: %u free, %u needed", (unsigned)avail,
              (unsigned)(budget + MESHKEEP_HEAP_RESERVE));
@@ -625,20 +641,29 @@ void mk_depot_begin(const uint8_t own_prefix[4]) {
   // on_random also turns it on around every later draw.
   bootloader_random_enable();
 #endif
+  mk_heap_init(&heap_fig);
   running = start_core(own_prefix);
 #if defined(ESP32)
   bootloader_random_disable();
 #endif
   if (!running) {
-    Serial.printf("meshkeep: depot off: %s\r\n", off_reason);
+    char sb[24];
+    mk_heap_start(&heap_fig, sb, sizeof sb);
+    Serial.printf("meshkeep: depot off: %s, free at start %s\r\n", off_reason, sb);
     return;
   }
   drain_outputs();
-  Serial.printf("meshkeep: depot on, %s, %lu of %lu blocks, heap budget %lu\r\n", mk_blockdev_describe(),
-                (unsigned long)store.block_count, (unsigned long)device_blocks, (unsigned long)budget);
+  char sb[24];
+  mk_heap_start(&heap_fig, sb, sizeof sb);
+  Serial.printf("meshkeep: depot on, %s, %lu of %lu blocks, heap budget %lu, free at start %s\r\n",
+                mk_blockdev_describe(), (unsigned long)store.block_count, (unsigned long)device_blocks,
+                (unsigned long)budget, sb);
 }
 
 void mk_depot_loop() {
+#if !defined(ESP32)
+  heap_read();  // the nRF52 minimum is the lowest reading
+#endif
   if (!running) return;
   mk_now n = now_ms();
   // Ticking early is harmless; ticking every pass keeps due work prompt.
@@ -762,8 +787,11 @@ bool mk_depot_command(const char *line) {
     Serial.println("  -> usage: meshkeep status");
     return true;
   }
+  heap_read();
+  char hb[96];
+  mk_heap_format(&heap_fig, hb, sizeof hb);
   if (!running) {
-    Serial.printf("  -> depot off: %s\r\n", off_reason);
+    Serial.printf("  -> depot off: %s\r\n  -> %s\r\n", off_reason, hb);
     return true;
   }
   mk_status st;
@@ -774,6 +802,7 @@ bool mk_depot_command(const char *line) {
                 (unsigned long)(st.store_used / 1024), (unsigned long)(st.store_bytes / 1024),
                 state_name(st.store_state), (unsigned long)st.running_s, (unsigned long)st.heap_used,
                 (unsigned long)st.heap_budget);
+  Serial.printf("  -> %s\r\n", hb);
   mk_depot_channel ch;
   uint8_t i = 0;
   for (; mk_depot_channel_read(core, i, &ch) == 1; i++) {

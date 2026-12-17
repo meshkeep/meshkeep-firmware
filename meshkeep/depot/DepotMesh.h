@@ -12,6 +12,13 @@ class DepotMesh : public MyMesh {
 public:
   using MyMesh::MyMesh;
 
+#if defined(MESHKEEP_BENCH)
+  // Bench images (bench.h): the build's radio settings replace whatever prefs
+  // were loaded, before anything transmits. Not virtual: main.cpp calls it on
+  // DepotMesh.
+  void begin(FILESYSTEM *fs);
+#endif
+
   // Hands the core's next packet to the queue when nothing else is due.
   void feedDepot();
 

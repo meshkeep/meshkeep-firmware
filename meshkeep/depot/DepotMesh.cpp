@@ -1,5 +1,6 @@
 #include "DepotMesh.h"
 
+#include "bench.h"
 #include "depot.h"
 #include "glue.h"
 #include "manager.h"
@@ -57,6 +58,23 @@ void DepotMesh::feedDepot() {
 
 void DepotMesh::handleCommand(uint32_t sender_timestamp, char *command, char *reply) {
   // The reply buffer is 160 bytes on serial and more over LoRa.
+#if defined(MESHKEEP_BENCH)
+  if (mk_bench_refuses(command)) {
+    strcpy(reply, MK_BENCH_REFUSED);
+    return;
+  }
+#endif
   if (mkw_command(command, MKW_LINK_LORA, reply, 160)) return;
   MyMesh::handleCommand(sender_timestamp, command, reply);
 }
+
+#if defined(MESHKEEP_BENCH)
+void DepotMesh::begin(FILESYSTEM *fs) {
+  MyMesh::begin(fs);
+  mk_bench_force(*getNodePrefs());
+  radio_driver.setParams(LORA_FREQ, LORA_BW, LORA_SF, LORA_CR);
+  radio_driver.setTxPower(LORA_TX_POWER);
+  updateAdvertTimer();
+  updateFloodAdvertTimer();
+}
+#endif

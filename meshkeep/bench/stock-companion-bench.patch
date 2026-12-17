@@ -1,0 +1,19 @@
+diff --git a/examples/companion_radio/MyMesh.cpp b/examples/companion_radio/MyMesh.cpp
+index 2ca0c97c..c439c41b 100644
+--- a/examples/companion_radio/MyMesh.cpp
++++ b/examples/companion_radio/MyMesh.cpp
+@@ -978,6 +978,14 @@ void MyMesh::begin() {
+   _prefs.sf = constrain(_prefs.sf, 5, 12);
+   _prefs.cr = constrain(_prefs.cr, 5, 8);
+   _prefs.tx_power_dbm = constrain(_prefs.tx_power_dbm, -9, MAX_LORA_TX_POWER);
++#ifdef MESHKEEP_BENCH
++  // Meshkeep bench image: the build's radio settings win over stored prefs.
++  _prefs.freq = LORA_FREQ;
++  _prefs.bw = LORA_BW;
++  _prefs.sf = LORA_SF;
++  _prefs.cr = LORA_CR;
++  _prefs.tx_power_dbm = LORA_TX_POWER;
++#endif
+   _prefs.gps_enabled = constrain(_prefs.gps_enabled, 0, 1);  // Ensure boolean 0 or 1
+   _prefs.gps_interval = constrain(_prefs.gps_interval, 0, 86400);  // Max 24 hours
+   _prefs.adc_multiplier = constrain(_prefs.adc_multiplier, 0.0f, 10.0f);

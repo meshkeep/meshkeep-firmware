@@ -5,6 +5,7 @@
 #include <Mesh.h>
 
 #include "DepotMesh.h"  // Meshkeep: MyMesh plus the depot hooks
+#include "bench.h"      // Meshkeep: bench images
 #include "depot.h"      // Meshkeep
 #include "glue.h"       // Meshkeep
 #include "manager.h"    // Meshkeep: WiFi access point
@@ -112,6 +113,9 @@ void setup() {
   sensors.begin();
 
   the_mesh.begin(fs);
+#if defined(MESHKEEP_BENCH)
+  Serial.println(mk_bench_banner);  // Meshkeep: DepotMesh::begin has applied the bench settings
+#endif
 
   mk_frame_reset(&mk_frames);                // Meshkeep
   mk_depot_begin(the_mesh.self_id.pub_key);  // Meshkeep
@@ -186,6 +190,9 @@ void loop() {
       the_mesh.handleCommand(0, command, reply);
     }
 #else
+#if defined(MESHKEEP_BENCH)
+    if (mk_bench_refuses(command)) strcpy(reply, MK_BENCH_REFUSED); else  // Meshkeep: bench images keep the bench radio
+#endif
     if (!mk_depot_command(command) &&  // Meshkeep: "meshkeep status"
         !mkw_command(command, MKW_LINK_SERIAL, reply, sizeof(reply)))  // Meshkeep: wifi commands
     the_mesh.MyMesh::handleCommand(0, command, reply);  // Meshkeep: MyMesh::, past the remote admin hook. NOTE: there is no sender_timestamp via serial!

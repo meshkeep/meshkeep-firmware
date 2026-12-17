@@ -16,6 +16,8 @@ These are the only differences from upstream outside `meshkeep/`. Check with `gi
 | `.github/workflows/meshkeep-release.yml` | new: Meshkeep releases ([RELEASE.md](RELEASE.md)) |
 | `examples/simple_repeater/MyMesh.h` | `handleCommand` made `virtual`, so the depot takes `wifi on` and `wifi off` over remote admin |
 
+Bench images need no upstream file change; the stock companion bench recipe keeps its source change as a patch under `meshkeep/bench/`, applied at build time.
+
 The depot changes one word of upstream source (the table above): `meshkeep/depot/main.cpp` is a marked copy of the repeater's `main.cpp`, and the probe envs wrap `setup` at link time.
 
 ## Taking a release
