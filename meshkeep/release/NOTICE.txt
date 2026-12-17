@@ -1,0 +1,42 @@
+Meshkeep firmware: licence notices
+
+These images are built from the Meshkeep fork of MeshCore. The firmware is
+made of the following parts, each under its own licence. The full texts are in
+this release next to this file.
+
+Included in every image
+
+  MeshCore firmware (upstream, meshcore-dev/MeshCore): MIT.
+    Copyright (c) 2025 Scott Powell / rippleradios.com
+    Text: LICENSE-meshcore-MIT.txt
+  Meshkeep core and the Meshkeep code in the fork: MIT.
+    Copyright (c) 2026 Meshkeep contributors
+    Text: LICENSE-meshkeep-core-MIT.txt
+
+Included in ESP32 images (Heltec V3, Heltec V4, LilyGo T3S3, T-Beam S3 Supreme)
+
+  ESP-IDF components in the arduino-esp32 framework: Apache-2.0.
+    Text: Apache-2.0.txt
+    Source: https://github.com/espressif/esp-idf
+  arduino-esp32: LGPL-2.1.
+    Text: LGPL-2.1.txt
+    Source: https://github.com/espressif/arduino-esp32
+
+Third-party libraries and frameworks
+
+  THIRD-PARTY-NOTICES.txt carries the full licence text of every library and
+  framework package built into the images (RadioLib, Adafruit and Arduino
+  libraries, the Adafruit nRF52 Arduino core with its LGPL-2.1 Arduino-derived
+  files, nrfx BSD-3-Clause, TinyUSB MIT, FreeRTOS MIT, arduino-esp32 and its
+  components), generated from the files shipped with each package at build
+  time, followed by the licences of the Rust crates linked into the Meshkeep
+  core (generated with cargo-about).
+
+Source offer
+
+  Source for this release: https://github.com/meshkeep/meshkeep-firmware at
+  the tag named in the release, with the Meshkeep core as the submodule
+  recorded there. The LGPL-2.1 components (arduino-esp32, the Adafruit nRF52
+  Arduino core) can be replaced and relinked: rebuild from that source with
+  PlatformIO. Corresponding source for any other component is at the
+  repository named in its notice.

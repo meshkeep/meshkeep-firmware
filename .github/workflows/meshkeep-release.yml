@@ -1,0 +1,162 @@
+name: Meshkeep release
+
+# Tags meshkeep-v* and manual runs only. A manual run with dry_run set builds
+# and bundles everything but uploads a workflow artifact instead of a release.
+on:
+  push:
+    tags: ['meshkeep-v*']
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: Upload the bundle as an artifact instead of publishing a release
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+env:
+  # The tag name (the meshkeep- prefix is stripped when labelling); manual runs use dispatch-<run number>.
+  MK_VERSION: ${{ startsWith(github.ref, 'refs/tags/meshkeep-') && github.ref_name || format('dispatch-{0}', github.run_number) }}
+
+jobs:
+  gate:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+      - name: Manual runs publish nothing off a tag
+        if: ${{ github.event_name == 'workflow_dispatch' && !inputs.dry_run && !startsWith(github.ref, 'refs/tags/') }}
+        run: |
+          echo "::error::a manual run off a tag must be a dry run"
+          exit 1
+      # meshkeep/COMPAT.md records the commits the compatibility test passed on.
+      # A tag passes when it is one of them or differs from one only in COMPAT.md.
+      - name: Annotated tag and compatibility record
+        if: startsWith(github.ref, 'refs/tags/')
+        run: |
+          # checkout can leave the tag pointing at the commit: refetch the tag object.
+          git fetch --force origin "+$GITHUB_REF:$GITHUB_REF"
+          if [ "$(git cat-file -t "$GITHUB_REF")" != tag ]; then
+            echo "::error::$GITHUB_REF_NAME is a lightweight tag: release notes come from an annotated tag"
+            exit 1
+          fi
+          for rec in $(grep -oE '\b[0-9a-f]{40}\b' meshkeep/COMPAT.md 2>/dev/null | sort -u); do
+            git merge-base --is-ancestor "$rec" "$GITHUB_SHA" 2>/dev/null || continue
+            others=$(git diff --name-only "$rec" "$GITHUB_SHA" | grep -vxF meshkeep/COMPAT.md || true)
+            if [ -z "$others" ]; then
+              echo "compatibility test recorded for $rec"
+              exit 0
+            fi
+          done
+          echo "::error::no compatibility record in meshkeep/COMPAT.md matches this tag (only COMPAT.md may change since the tested commit)"
+          exit 1
+
+  build:
+    needs: gate
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # Depot firmware: the repeater with the depot role and the core linked.
+          - { env: mk_depot_RAK_4631, platform: nrf52, rust: nrf52 }
+          - { env: mk_depot_Heltec_v3, platform: esp32, rust: esp32s3 }
+          - { env: mk_depot_heltec_v4, platform: esp32, rust: esp32s3 }
+          - { env: mk_depot_LilyGo_T3S3_sx1262, platform: esp32, rust: esp32s3 }
+          # Stock companions, as upstream builds them.
+          - { env: Heltec_v3_companion_radio_ble, platform: esp32 }
+          - { env: heltec_v4_companion_radio_ble, platform: esp32 }
+          - { env: LilyGo_T3S3_sx1262_companion_radio_ble, platform: esp32 }
+          - { env: T_Beam_S3_Supreme_SX1262_companion_radio_ble, platform: esp32 }
+          - { env: RAK_4631_companion_radio_ble, platform: nrf52 }
+          - { env: t1000e_companion_radio_ble, platform: nrf52 }
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          submodules: true
+
+      - uses: ./.github/actions/setup-build-environment
+
+      - if: matrix.rust == 'nrf52'
+        uses: dtolnay/rust-toolchain@1.93.1
+        with:
+          targets: thumbv7em-none-eabihf
+
+      # Espressif's Rust fork: there is no 1.93.1 build, 1.93.0.0 is the nearest.
+      - if: matrix.rust == 'esp32s3'
+        uses: esp-rs/xtensa-toolchain@v1.6
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        with:
+          default: false
+          buildtargets: esp32s3
+          ldproxy: false
+          version: 1.93.0.0
+
+      - uses: actions/cache@v5
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+          key: ${{ runner.os }}-cargo-${{ matrix.rust || 'none' }}-${{ hashFiles('meshkeep/core/Cargo.lock') }}
+
+      - name: Build and package
+        run: meshkeep/build/release.sh build ${{ matrix.env }} ${{ matrix.platform }} "${MK_VERSION#meshkeep-}" out
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: image-${{ matrix.env }}
+          path: out
+
+  rust-notices:
+    needs: gate
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          submodules: true
+      - uses: dtolnay/rust-toolchain@1.93.1
+      - run: cargo install cargo-about --locked
+      - name: Licences of the core's crates
+        run: |
+          cargo about generate --fail --manifest-path meshkeep/core/crates/meshkeep-ffi/Cargo.toml \
+            -c meshkeep/release/about.toml meshkeep/release/about.hbs > rust-notices.txt
+      - uses: actions/upload-artifact@v7
+        with:
+          name: rust-notices
+          path: rust-notices.txt
+
+  bundle:
+    needs: [build, rust-notices]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          submodules: true
+
+      - uses: actions/download-artifact@v7
+        with:
+          pattern: '{image-*,rust-notices}'
+          path: images
+          merge-multiple: true
+
+      - name: Bundle images, notices and checksums
+        run: meshkeep/build/release.sh bundle images "${MK_VERSION#meshkeep-}" dist
+
+      - name: Upload bundle (dry run)
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.dry_run }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: release-bundle-dry-run
+          path: dist
+
+      # Pre-release until the images are tested on hardware. Notes come from the annotated tag message.
+      - name: Publish pre-release
+        if: ${{ startsWith(github.ref, 'refs/tags/') }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "$GITHUB_REF_NAME" dist/* --verify-tag --prerelease --notes-from-tag --title "$GITHUB_REF_NAME"

@@ -4,7 +4,8 @@ name: Meshkeep builds
 on:
   push:
     branches: [main]
-    tags: ['meshkeep-*']
+    # meshkeep-v* tags are built by meshkeep-release.yml.
+    tags: ['meshkeep-*', '!meshkeep-v*']
   workflow_dispatch:
 
 permissions:
