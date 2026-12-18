@@ -10,6 +10,21 @@ c++ -std=c++11 -Wall -Wextra -Werror -I meshkeep/wifi \
 "$out/wifi_test"
 c++ -std=c++11 -Wall -Wextra -Werror -I meshkeep/web meshkeep/web/ws.cpp meshkeep/test/web_test.cpp -o "$out/web_test"
 "$out/web_test"
+# The asset table generated from assets.py's FILES list, with dummy bytes.
+python3 - "$out" <<'PY'
+import os
+import sys
+
+sys.dont_write_bytecode = True
+sys.path.insert(0, os.path.join(os.getcwd(), "meshkeep", "web", "tools"))
+import assets
+
+fake = b"\x1f\x8b\x08\x00\x00\x00\x00\x00\x00\x03\x03\x00\x00\x00\x00\x00\x00\x00\x00\x00"
+with open(os.path.join(sys.argv[1], "page_gz.h"), "w") as f:
+    f.write(assets.header({name: fake for name, *_ in assets.FILES}))
+PY
+c++ -std=c++11 -Wall -Wextra -Werror -I meshkeep/web -I "$out" meshkeep/web/page.cpp meshkeep/test/page_test.cpp -o "$out/page_test"
+"$out/page_test"
 # Bench images: the flags are the ones [meshkeep_bench] gives the bench envs.
 bench_flags=$(sed -n '/^\[meshkeep_bench\]/,/^$/p' meshkeep/platformio.ini | sed -n 's/^  \(-D [A-Z_]*=[-0-9.]*\)$/\1/p')
 c++ -std=c++11 -Wall -Wextra -Werror $bench_flags -I meshkeep/depot meshkeep/test/bench_test.cpp -o "$out/bench_test"
