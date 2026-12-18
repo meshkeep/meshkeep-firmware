@@ -9,7 +9,7 @@ struct FakePrefs {
   float freq = 869.618f, bw = 62.5f;
   unsigned char sf = 8, cr = 5;
   signed char tx_power_dbm = 22;
-  unsigned char disable_fwd = 0, advert_interval = 1, flood_advert_interval = 47;
+  unsigned char disable_fwd = 1, advert_interval = 1, flood_advert_interval = 47;
 };
 
 static int failures;
@@ -27,7 +27,7 @@ int main() {
   CHECK(p.freq == 869.462f);
   CHECK(p.bw == 62.5f && p.sf == 8 && p.cr == 8);
   CHECK(p.tx_power_dbm == -9);
-  CHECK(p.disable_fwd == 1 && p.advert_interval == 0 && p.flood_advert_interval == 0);
+  CHECK(p.disable_fwd == 0 && p.advert_interval == 0 && p.flood_advert_interval == 0);
   CHECK(strstr(mk_bench_banner, "869.462 MHz") != nullptr);
   CHECK(strstr(mk_bench_banner, "869.618") == nullptr);
   CHECK(strstr(mk_bench_banner, "cr 4/8") != nullptr && strstr(mk_bench_banner, "tx -9 dBm") != nullptr);
