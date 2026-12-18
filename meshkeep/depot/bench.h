@@ -1,6 +1,6 @@
 // Bench images (meshkeep-spec#281): the depot boots on the bench radio
 // settings set by build flags, whatever prefs are stored on the board, with
-// repeat off and no adverts. Nothing here is compiled without MESHKEEP_BENCH.
+// repeat on (as a real depot repeats) and no adverts. Nothing here is compiled without MESHKEEP_BENCH.
 #pragma once
 
 #if defined(MESHKEEP_BENCH) && defined(MESHKEEP_RELEASE)
@@ -27,7 +27,7 @@
 // In the image, so a build can be checked for its frequency without a radio.
 static const char mk_bench_banner[] = "meshkeep: bench radio " MK_BENCH_STR(LORA_FREQ) " MHz, bw " MK_BENCH_STR(
   LORA_BW) ", sf " MK_BENCH_STR(LORA_SF) ", cr 4/" MK_BENCH_STR(LORA_CR) ", tx " MK_BENCH_STR(
-  LORA_TX_POWER) " dBm, repeat off, no adverts";
+  LORA_TX_POWER) " dBm, repeat on, no adverts";
 
 // Overwrites the radio, repeat and advert prefs of a NodePrefs.
 template <class P> void mk_bench_force(P &p) {
@@ -36,16 +36,16 @@ template <class P> void mk_bench_force(P &p) {
   p.sf = LORA_SF;
   p.cr = LORA_CR;
   p.tx_power_dbm = LORA_TX_POWER;
-  p.disable_fwd = 1;
+  p.disable_fwd = 0;  // repeat on: relays and traces run, as on a real depot
   p.advert_interval = 0;
   p.flood_advert_interval = 0;
 }
 
 // CLI lines a bench image refuses, on serial and over remote admin: they move
-// the radio off the bench settings, raise power or turn repeat on at once. `set radio`,
+// the radio off the bench settings or raise power at once. `set radio`,
 // `set freq` and the like only apply after a reboot, and the reboot restores the
-// bench settings, so they are harmless and not refused. `set repeat off` is
-// refused too, which is harmless.
+// bench settings, so they are harmless and not refused. `set repeat` is
+// refused in both directions, so a bench image keeps repeating.
 #include <string.h>
 #include <strings.h>
 inline bool mk_bench_refuses(const char *line) {
