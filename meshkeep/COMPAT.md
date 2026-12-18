@@ -91,4 +91,4 @@ One line per run on a release candidate. A run passes only with the verdict `PAS
 
 | Tested commit | Date | meshkeep-core commit | Stock | Result | Evidence |
 |---|---|---|---|---|---|
-| | | | | | |
+| f4f6e4f4721c0c2958236ccccd4e4248f063dc88 | 2026-12-18 | `bd59c4f` | stock `a2921870` | PASS | [2026-12-18-compat/run2](https://github.com/meshkeep/meshkeep-spec/tree/main/docs/bench-results/2026-12-18-compat/run2) |
