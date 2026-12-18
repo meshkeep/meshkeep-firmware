@@ -31,7 +31,7 @@ What the Meshkeep core adds to each board's image, from the `core` job of the `m
 ## Not covered here
 
 - RaptorQ is not linked: `meshkeep-ffi` has no `raptorq` feature yet, and the design keeps it off firmware until ADR 0019's conditions are met. The RaptorQ figures above are from the #34 spike, not this build.
-- No image was run on a board. Heap budgets, reserves (64 KB on ESP32, 16 KB on nRF52 in the probe) and stack use are open parameters for the bench.
+- When these measurements ran no image had been run on a board. Bench runs and measured heap and stack figures are in meshkeep-spec `docs/bench-results`.
 - A depot's RAM log must be at least five 4 KB segments (core `MIN_SEGMENT_BYTES` and reserve), and the core clamps it to a quarter of `heap_budget`, so a depot needs a budget of at least 80 KB even though the probe's depot holds about 5 KB.
 
 ## Depot boards

@@ -4,7 +4,7 @@ Meshkeep adds guaranteed delivery to MeshCore private channels for event organis
 
 This is the Meshkeep fork of [MeshCore](https://github.com/meshcore-dev/MeshCore), a lightweight, portable C++ library for multi-hop packet routing over LoRa and other packet radios.
 
-This repo will carry the Meshkeep companion and depot firmware. It is in progress: no Meshkeep firmware build is released yet, so use stock MeshCore firmware for now.
+This repo carries the Meshkeep depot and companion firmware. Depot firmware 0.1.0 is released as a pre-release for ESP32 boards (Heltec V3, Heltec V4 and LilyGo T3-S3); member companion firmware is not released yet, so use stock MeshCore firmware for companions for now.
 
 The fork tracks meshcore-dev releases. The `upstream` branch mirrors meshcore-dev `main`; `main` carries the Meshkeep changes. All Meshkeep code lives in the [`meshkeep/`](./meshkeep/) directory, so upstream files stay as close to upstream as possible.
 

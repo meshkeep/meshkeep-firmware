@@ -12,11 +12,11 @@ The workflow refuses to run past its first job unless the tag is annotated and a
 
 ## What is built
 
-Every build sets `-DMESHKEEP_RELEASE=1` and labels the firmware `vX.Y.Z-upstream-A.B.C-<commit>`.
+Every build sets `-DMESHKEEP_RELEASE=1` and labels the firmware `vX.Y.Z-upstream-A.B.C-<commit>`. The `mk_depot_RAK_4631` image is left out until an nRF52 depot has run on hardware.
 
 | Envs | Images |
 | --- | --- |
-| `mk_depot_RAK_4631`, `RAK_4631_companion_radio_ble`, `t1000e_companion_radio_ble` (nRF52) | `.uf2` (drag onto the bootloader drive) and `.zip` (serial or OTA DFU) |
+| `RAK_4631_companion_radio_ble`, `t1000e_companion_radio_ble` (nRF52) | `.uf2` (drag onto the bootloader drive) and `.zip` (serial or OTA DFU) |
 | `mk_depot_Heltec_v3`, `mk_depot_heltec_v4`, `mk_depot_LilyGo_T3S3_sx1262`, and the Heltec V3, Heltec V4, LilyGo T3S3 and T-Beam S3 Supreme `_companion_radio_ble` (ESP32-S3) | `-merged.bin` (bootloader, partitions and app, flash at offset 0) and `.bin` (app only, for updates), the merged image made by upstream's `merge-bin.py` |
 
 Probe and blocktest envs are test images and are never released. Stock repeaters and room servers are not shipped.
