@@ -95,6 +95,10 @@ jobs:
           ldproxy: false
           version: 1.93.0.0
 
+      # ESP32 depots embed the web page, which needs meshkeep-wasm (meshkeep/build/web.py).
+      - if: startsWith(matrix.env, 'mk_depot_') && matrix.rust == 'esp32s3'
+        uses: ./.github/actions/meshkeep-wasm-tools
+
       - uses: actions/cache@v5
         with:
           path: |
@@ -129,6 +133,9 @@ jobs:
         run: |
           cargo about generate --fail --manifest-path meshkeep/core/crates/meshkeep-ffi/Cargo.toml \
             -c meshkeep/release/about.toml meshkeep/release/about.hbs > rust-notices.txt
+          echo >> rust-notices.txt
+          cargo about generate --fail --manifest-path meshkeep/core/crates/meshkeep-wasm/Cargo.toml \
+            -c meshkeep/release/about-web.toml meshkeep/release/about-web.hbs >> rust-notices.txt
       - uses: actions/upload-artifact@v7
         with:
           name: rust-notices
