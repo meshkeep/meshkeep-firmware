@@ -99,7 +99,8 @@
           const frame = s.frame;
           s.free();
           if (!ws) return finish(reject, new Error("offline"));
-          ws.send(frame);
+          ws.send(frame); // send copies it
+          frame.fill(0); // it may hold a password or keys
           clearTimeout(t);
           t = setTimeout(() => step(ex.onTimeout()), replyTimeoutMs());
         } else if (kind === "wait") {
@@ -224,8 +225,8 @@
     if (bad) return say("lock-msg", bad, "bad");
     $("lock-go").disabled = true;
     say("lock-msg", claim ? "Claiming" : "Checking");
+    const bytes = new TextEncoder().encode(pw);
     try {
-      const bytes = new TextEncoder().encode(pw);
       const r = await run(() => (claim ? client.setPassword(bytes) : client.unlock(bytes)));
       if (r.status === OK) {
         $("pw").value = $("pw2").value = "";
@@ -248,6 +249,7 @@
     } catch (e) {
       say("lock-msg", failText(e), "bad");
     } finally {
+      bytes.fill(0);
       $("lock-go").disabled = false;
     }
   }
@@ -473,6 +475,8 @@
         guard(again);
         d = again.id;
       }
+      // Anything else pins a new depot ID: refused before any write.
+      if (!d && invite.depotIds.length >= MAX_PINNED) throw new Error("Invite already pins 8 depots.");
       // Left by an attempt that never reached the invite, or another channel
       // with the same hash: only this channel's record is accepted.
       if (!d) {
@@ -488,7 +492,6 @@
         }
       }
       if (!d) {
-        if (invite.depotIds.length >= MAX_PINNED) throw new Error("Invite already pins 8 depots.");
         for (let i = 0; i < 16 && !d; i++) {
           const x = Uint8Array.from(invite.drawDepotId());
           if (!held.some((c) => sameBytes(c.id, x))) d = x;
@@ -515,6 +518,10 @@
         next.free();
         say("add-msg", (updated ? "Channel kept as depot " : "Channel added as depot ") + hex(d) + ".", "good");
       }
+      // The invite holds the channel secret: not left in the page.
+      $("invite").value = "";
+      $("paths").value = "";
+      $("clear-paths").checked = false;
     } catch (e) {
       say("add-msg", failText(e), "bad");
     } finally {
@@ -544,13 +551,15 @@
     const bad = passwordError(pw, $("new-pw2").value);
     if (bad) return say("pw-msg", bad, "bad");
     $("pw-go").disabled = true;
+    const bytes = new TextEncoder().encode(pw);
     try {
-      await ok(() => client.setPassword(new TextEncoder().encode(pw)));
+      await ok(() => client.setPassword(bytes));
       $("new-pw").value = $("new-pw2").value = "";
       say("pw-msg", "Password changed.", "good");
     } catch (e) {
       say("pw-msg", failText(e), "bad");
     } finally {
+      bytes.fill(0);
       $("pw-go").disabled = false;
     }
   }
@@ -598,9 +607,7 @@
     $("set-form").onsubmit = saveSettings;
     $("copy").onclick = copyInvite;
     try {
-      // The glue's own loader tests `instanceof Response`, which its exported
-      // Response class shadows: compile here and hand it the module.
-      await __wbg_init({ module_or_path: await WebAssembly.compileStreaming(fetch("/mk.wasm")) });
+      await __wbg_init();
       client = new Client(F, randomByte());
       await connect();
       const r = await run(() => client.hello(EVENT_VERSION));

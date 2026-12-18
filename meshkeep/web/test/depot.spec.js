@@ -5,6 +5,7 @@
 // Randomness is seeded on both sides; the seeds were fixed before the tests.
 const { test: base, expect } = require("@playwright/test");
 const { spawn } = require("node:child_process");
+const { createHash } = require("node:crypto");
 const jsQR = require("jsqr");
 
 const SERVER_SEED = "6510";
@@ -247,6 +248,10 @@ test("area paths are set by pasting the invite that pins the depot", async ({ pa
   await page.locator("#add-go").click();
   await expect(page.locator("#add-msg")).toHaveText(`Area paths set on depot ${d}.`);
 
+  // A success clears the form: the invite holds the channel secret.
+  await expect(page.locator("#invite")).toHaveValue("");
+  await expect(page.locator("#clear-paths")).not.toBeChecked();
+  await page.locator("#clear-paths").check();
   await add(page, reissued, "a1");
   await expect(page.locator("#add-msg")).toHaveText("Clear area paths, or enter them: not both.");
   await page.locator("#clear-paths").uncheck();
@@ -270,12 +275,40 @@ test("a channel left by an attempt that never reached the invite is kept", async
   await expect(page.locator("#d-channels")).toHaveText("1 of 9");
 });
 
+test("a held channel of another channel with the same hash is left alone", async ({ page, depot }) => {
+  // A second secret whose channel hash (SHA-256 byte 0) equals SECRET's,
+  // found by counting up from a fixed start.
+  const h = (s) => createHash("sha256").update(Buffer.from(s)).digest()[0];
+  let other = null;
+  for (let n = 0; !other; n++) {
+    const s = Array.from({ length: 16 }, (_, i) => (i < 12 ? 0x40 + i : (n >>> (8 * (i - 12))) & 0xff));
+    if (h(s) === h(SECRET)) other = s;
+  }
+  await open(page, depot);
+  await claim(page);
+  await add(page, invite({ version: 1, secret: other, name: "Other" }), "");
+  await expect(page.locator("#add-msg")).toHaveText(/^Channel added/);
+  const theirs = readInvite(await page.locator("#reissue-invite").inputValue()).depots[0];
+
+  await add(page, invite({ version: 1, secret: SECRET }), "");
+  await expect(page.locator("#add-msg")).toHaveText(/^Channel added as depot [0-9a-f]{8}\.$/);
+  const ours = readInvite(await page.locator("#reissue-invite").inputValue()).depots;
+  expect(ours.length).toBe(1);
+  expect(ours[0]).not.toBe(theirs);
+  await page.getByRole("tab", { name: "Channels" }).click();
+  await expect(page.locator("#ch-rows tr")).toHaveCount(2);
+  await expect(page.locator(`#ch-rows tr[data-depot="${theirs}"]`)).toHaveCount(1);
+  await expect(page.locator(`#ch-rows tr[data-depot="${ours[0]}"]`)).toHaveCount(1);
+});
+
 test("an invite that pins 8 depots is refused", async ({ page, depot }) => {
   await open(page, depot);
   await claim(page);
   const depots = Array.from({ length: 8 }, (_, i) => [1, 2, 3, i]);
   await add(page, invite({ version: 2, secret: SECRET, depots }), "");
   await expect(page.locator("#add-msg")).toHaveText("Invite already pins 8 depots.");
+  await page.getByRole("tab", { name: "Depot" }).click();
+  await expect(page.locator("#d-channels")).toHaveText("0 of 9");
   await add(page, "MESHKEEP:NOTANINVITE", "");
   await expect(page.locator("#add-msg")).toHaveText("Not a Meshkeep invite. Paste the whole MESHKEEP: text.");
 });
