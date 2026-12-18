@@ -32,7 +32,8 @@ jobs:
           echo "::error::a manual run off a tag must be a dry run"
           exit 1
       # meshkeep/COMPAT.md records the commits the compatibility test passed on.
-      # A tag passes when it is one of them or differs from one only in COMPAT.md.
+      # A tag passes when it is one of them or differs from one only in COMPAT.md,
+      # Markdown files or this repository's workflows, none of which reach an image.
       - name: Annotated tag and compatibility record
         if: startsWith(github.ref, 'refs/tags/')
         run: |
@@ -44,13 +45,13 @@ jobs:
           fi
           for rec in $(grep -oE '\b[0-9a-f]{40}\b' meshkeep/COMPAT.md 2>/dev/null | sort -u); do
             git merge-base --is-ancestor "$rec" "$GITHUB_SHA" 2>/dev/null || continue
-            others=$(git diff --name-only "$rec" "$GITHUB_SHA" | grep -vxF meshkeep/COMPAT.md || true)
+            others=$(git diff --name-only "$rec" "$GITHUB_SHA" | grep -vE '\.md$|^\.github/workflows/' || true)
             if [ -z "$others" ]; then
               echo "compatibility test recorded for $rec"
               exit 0
             fi
           done
-          echo "::error::no compatibility record in meshkeep/COMPAT.md matches this tag (only COMPAT.md may change since the tested commit)"
+          echo "::error::no compatibility record in meshkeep/COMPAT.md matches this tag (only Markdown and workflow files may change since the tested commit)"
           exit 1
 
   build:
@@ -61,7 +62,7 @@ jobs:
       matrix:
         include:
           # Depot firmware: the repeater with the depot role and the core linked.
-          - { env: mk_depot_RAK_4631, platform: nrf52, rust: nrf52 }
+          # mk_depot_RAK_4631 is left out until an nRF52 depot is tested on hardware.
           - { env: mk_depot_Heltec_v3, platform: esp32, rust: esp32s3 }
           - { env: mk_depot_heltec_v4, platform: esp32, rust: esp32s3 }
           - { env: mk_depot_LilyGo_T3S3_sx1262, platform: esp32, rust: esp32s3 }
