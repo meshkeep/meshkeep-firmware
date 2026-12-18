@@ -25,6 +25,17 @@ void halt() {
   while (1) ;
 }
 
+#if !defined(MESHKEEP_BENCH)
+#if !defined(LORA_FREQ) || !defined(LORA_BW) || !defined(LORA_SF) || !defined(LORA_CR)
+#error "a depot image sets LORA_FREQ, LORA_BW, LORA_SF and LORA_CR (see [meshkeep_depot])"
+#endif
+#define MK_DEPOT_STR2(x) #x
+#define MK_DEPOT_STR(x) MK_DEPOT_STR2(x)
+// Meshkeep: in the image so check_radio.py reads the build's radio defaults.
+static const char mk_radio_banner[] = "meshkeep: radio default " MK_DEPOT_STR(LORA_FREQ) " MHz, bw " MK_DEPOT_STR(
+  LORA_BW) ", sf " MK_DEPOT_STR(LORA_SF) ", cr 4/" MK_DEPOT_STR(LORA_CR);
+#endif
+
 static char command[160];
 static mk_frame_reader mk_frames;  // Meshkeep: '<' frames beside the CLI
 #if defined(NRF52_PLATFORM) || (defined(ARDUINO_USB_MODE) && ARDUINO_USB_MODE == 1 && ARDUINO_USB_CDC_ON_BOOT)
@@ -115,6 +126,8 @@ void setup() {
   the_mesh.begin(fs);
 #if defined(MESHKEEP_BENCH)
   Serial.println(mk_bench_banner);  // Meshkeep: DepotMesh::begin has applied the bench settings
+#else
+  Serial.println(mk_radio_banner);  // Meshkeep: build radio defaults
 #endif
 
   mk_frame_reset(&mk_frames);                // Meshkeep
