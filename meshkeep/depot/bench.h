@@ -1,6 +1,7 @@
 // Bench images (meshkeep-spec#281): the depot boots on the bench radio
 // settings set by build flags, whatever prefs are stored on the board, with
-// repeat on (as a real depot repeats) and no adverts. Nothing here is compiled without MESHKEEP_BENCH.
+// repeat on (as a real depot repeats), no adverts and no location in them. Nothing here is
+// compiled without MESHKEEP_BENCH.
 #pragma once
 
 #if defined(MESHKEEP_BENCH) && defined(MESHKEEP_RELEASE)
@@ -36,6 +37,7 @@ template <class P> void mk_bench_force(P &p) {
   p.sf = LORA_SF;
   p.cr = LORA_CR;
   p.tx_power_dbm = LORA_TX_POWER;
+  p.advert_loc_policy = 0;  // ADVERT_LOC_NONE: no location block, as the stock repeater bench build
   p.disable_fwd = 0;  // repeat on: relays and traces run, as on a real depot
   p.advert_interval = 0;
   p.flood_advert_interval = 0;

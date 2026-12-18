@@ -2,13 +2,13 @@ diff --git a/examples/simple_repeater/MyMesh.cpp b/examples/simple_repeater/MyMe
 index be7d68e3..ed729380 100644
 --- a/examples/simple_repeater/MyMesh.cpp
 +++ b/examples/simple_repeater/MyMesh.cpp
-@@ -1083,6 +1083,18 @@ void MyMesh::begin(FILESYSTEM *fs) {
+@@ -1083,6 +1083,19 @@ void MyMesh::begin(FILESYSTEM *fs) {
    _fs = fs;
    // load persisted prefs
    _cli.loadPrefs(_fs);
 +#ifdef MESHKEEP_BENCH
 +  // Meshkeep bench image: the build's radio settings win over stored prefs, repeat on,
-+  // no scheduled adverts. Applied before the radio is configured and before any advert.
++  // no scheduled adverts, no location in adverts. Applied before the radio is configured and before any advert.
 +  _prefs.freq = LORA_FREQ;
 +  _prefs.bw = LORA_BW;
 +  _prefs.sf = LORA_SF;
@@ -17,6 +17,7 @@ index be7d68e3..ed729380 100644
 +  _prefs.disable_fwd = 0;
 +  _prefs.advert_interval = 0;
 +  _prefs.flood_advert_interval = 0;
++  _prefs.advert_loc_policy = ADVERT_LOC_NONE;
 +#endif
    acl.load(_fs, self_id);
    // TODO: key_store.begin();
