@@ -99,6 +99,7 @@ jobs:
         uses: dtolnay/rust-toolchain@1.93.1
         with:
           targets: thumbv7em-none-eabihf
+          components: llvm-tools
 
       # Espressif's Rust fork: there is no 1.93.1 build, 1.93.0.0 is the nearest.
       - if: matrix.rust == 'esp32s3'
@@ -142,6 +143,11 @@ jobs:
       - name: Radio defaults in the image
         if: startsWith(matrix.env, 'mk_depot_')
         run: python3 meshkeep/build/check_radio.py .pio/build/${{ matrix.env }}/firmware.elf ${{ matrix.bench && 'bench' || 'plain' }}
+
+      # The loop task's stack against the core's deepest CONFIGURE path (meshkeep-spec#296).
+      - name: Loop stack
+        if: startsWith(matrix.env, 'mk_depot_')
+        run: python3 meshkeep/build/check_stack.py .pio/build/${{ matrix.env }} ${{ matrix.rust }}
 
       - name: Sizes
         run: |
