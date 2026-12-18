@@ -11,6 +11,7 @@
 #include "manager.h"
 #include "meshkeep.h"
 #include "server.h"
+#include "stack.h"
 
 #if defined(MESHKEEP_PROBE)
 #error "the depot role carries no probe code"
@@ -790,8 +791,11 @@ bool mk_depot_command(const char *line) {
   heap_read();
   char hb[96];
   mk_heap_format(&heap_fig, hb, sizeof hb);
+  char sb[64];
+  snprintf(sb, sizeof sb, "loop stack %lu bytes, %lu never used", (unsigned long)mk_loop_stack_size(),
+           (unsigned long)mk_loop_stack_free());
   if (!running) {
-    Serial.printf("  -> depot off: %s\r\n  -> %s\r\n", off_reason, hb);
+    Serial.printf("  -> depot off: %s\r\n  -> %s\r\n  -> %s\r\n", off_reason, hb, sb);
     return true;
   }
   mk_status st;
@@ -802,7 +806,7 @@ bool mk_depot_command(const char *line) {
                 (unsigned long)(st.store_used / 1024), (unsigned long)(st.store_bytes / 1024),
                 state_name(st.store_state), (unsigned long)st.running_s, (unsigned long)st.heap_used,
                 (unsigned long)st.heap_budget);
-  Serial.printf("  -> %s\r\n", hb);
+  Serial.printf("  -> %s\r\n  -> %s\r\n", hb, sb);
   mk_depot_channel ch;
   uint8_t i = 0;
   for (; mk_depot_channel_read(core, i, &ch) == 1; i++) {
