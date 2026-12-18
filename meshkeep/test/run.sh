@@ -1,10 +1,18 @@
 #!/bin/sh
-# Host tests of the depot glue, the bench settings, the WiFi logic and the /mk WebSocket rules. From the repository root: meshkeep/test/run.sh
+# Host tests of the depot glue, the shared platform and record code, the bench settings, the WiFi logic and the /mk WebSocket rules. From the repository root: meshkeep/test/run.sh
 set -e
 out=$(mktemp -d)
 c++ -std=c++11 -Wall -Wextra -Werror -I meshkeep/depot -I meshkeep/core/crates/meshkeep-ffi/include \
   meshkeep/depot/glue.cpp meshkeep/test/glue_test.cpp -o "$out/glue_test"
 "$out/glue_test"
+c++ -std=c++11 -Wall -Wextra -Werror -D MK_PLATFORM_HOST -I meshkeep/common \
+  meshkeep/common/platform.cpp meshkeep/test/platform_test.cpp -o "$out/platform_test"
+"$out/platform_test"
+c++ -std=c++11 -Wall -Wextra -Werror -D MK_PLATFORM_HOST -I meshkeep/common -I meshkeep/depot \
+  -I meshkeep/core/crates/meshkeep-ffi/include \
+  meshkeep/common/platform.cpp meshkeep/common/records.cpp meshkeep/depot/glue.cpp \
+  meshkeep/test/records_test.cpp -o "$out/records_test"
+"$out/records_test"
 c++ -std=c++11 -Wall -Wextra -Werror -I meshkeep/wifi \
   meshkeep/wifi/ap_password.cpp meshkeep/wifi/policy.cpp meshkeep/test/wifi_test.cpp -o "$out/wifi_test"
 "$out/wifi_test"

@@ -163,34 +163,6 @@ uint32_t mk_blocks_within(uint32_t block_size, uint32_t prog_size, uint32_t bloc
   return n < block_count ? (uint32_t)n : block_count;
 }
 
-/* ---- Free heap figures ---- */
-
-void mk_heap_init(mk_heap *h) {
-  h->free_now = 0;
-  h->largest = 0;
-  h->min_free = (size_t)-1;
-  h->start_free = (size_t)-1;
-}
-
-void mk_heap_note(mk_heap *h, size_t free_now, size_t largest) {
-  h->free_now = free_now;
-  h->largest = largest;
-  if (free_now < h->min_free) h->min_free = free_now;
-}
-
-int mk_heap_start(const mk_heap *h, char *buf, size_t cap) {
-  if (h->start_free == (size_t)-1) return snprintf(buf, cap, "not checked");
-  return snprintf(buf, cap, "%lu", (unsigned long)h->start_free);
-}
-
-int mk_heap_format(const mk_heap *h, char *buf, size_t cap) {
-  char start[24];
-  mk_heap_start(h, start, sizeof start);
-  size_t min_free = h->min_free < h->free_now ? h->min_free : h->free_now;
-  return snprintf(buf, cap, "heap free %lu, largest %lu, min %lu, at start %s", (unsigned long)h->free_now,
-                  (unsigned long)h->largest, (unsigned long)min_free, start);
-}
-
 /* ---- Transmit priorities ---- */
 
 uint8_t mk_tx_priority(uint8_t tx_class) {

@@ -81,27 +81,6 @@ uint32_t mk_crc32(const uint8_t *p, size_t n);
  * The firmware presents only as many blocks as that allows. */
 uint32_t mk_blocks_within(uint32_t block_size, uint32_t prog_size, uint32_t block_count, size_t heap_budget);
 
-/* ---- Free heap figures ----
- * What `meshkeep status` and the boot line print. `min_free` starts at
- * SIZE_MAX and falls to the lowest figure noted. On ESP32 the platform keeps
- * its own minimum and it is passed through; on nRF52 the firmware notes the
- * free figure each loop pass, so the minimum is the lowest sample. */
-typedef struct {
-  size_t free_now;
-  size_t largest;
-  size_t min_free;
-  size_t start_free; /* free heap the start check saw; SIZE_MAX if it never ran */
-} mk_heap;
-
-void mk_heap_init(mk_heap *h);
-void mk_heap_note(mk_heap *h, size_t free_now, size_t largest);
-/* "heap free 1234, largest 1000, min 900, at start 5000" ("not checked" if the
- * start check never ran). Returns the length
- * written (snprintf semantics, never past `cap`). */
-/* "5000" or "not checked". */
-int mk_heap_start(const mk_heap *h, char *buf, size_t cap);
-int mk_heap_format(const mk_heap *h, char *buf, size_t cap);
-
 /* ---- Transmit priorities ----
  * MeshCore's queue sends the lowest number first. Upstream queues routed
  * traffic at 0, the node's own packets at 0 to 5, and a forwarded flood at
