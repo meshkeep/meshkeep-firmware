@@ -1,0 +1,94 @@
+# Compatibility test
+
+Gates every firmware release ([ADR 0007](https://github.com/meshkeep/meshkeep-spec/blob/main/docs/adr/0007-firmware-fork-policy.md), [UPSTREAM.md](UPSTREAM.md) step 5, [RELEASE.md](RELEASE.md)). It shows that our depot build puts nothing different on air from a stock repeater, and that stock nodes carry and accept what it sends. The scenario is `mkhost bench compat` in [meshkeep-core](https://github.com/meshkeep/meshkeep-core) (`crates/meshkeep-host/src/bench/compat.rs`), run on the bench in [bench.md](https://github.com/meshkeep/meshkeep-spec/blob/main/docs/bench.md). The companion build gets its own run when it exists (meshkeep-spec#74).
+
+The release workflow reads this file for 40-character commit SHAs and accepts a tag on a recorded commit, or one that differs from it only in this file. Write a SHA only in the record below.
+
+## Nodes
+
+| Role in the bench file | Board | Firmware | Host |
+|---|---|---|---|
+| `companion` (observer) | Wio Tracker L1 #1 | stock companion, meshcore-dev `a2921870`, `meshkeep/bench/build-stock-companion.sh` | radio1 |
+| `repeater` (baseline) | Wio Tracker L1 #2 | stock repeater, meshcore-dev `a2921870`, bench settings, repeat on | radio2 |
+| `depot` (under test) | Heltec V3 | our depot image for this commit, `mk_depot_Heltec_v3_bench` | radio1 |
+
+One stock repeater, not two. Every node is on 869.462 MHz, 62.5 kHz, SF 8, CR 4/8, -9 dBm. The companion's rx log is the evidence: it hears everything the other two send. The repeater and the depot are driven and read over their serial CLI.
+
+The bench image repeats, like a real depot, so its relay and trace checks run. Its radio settings are forced to the bench settings at boot and `set repeat`, `set tx` and `tempradio` are refused.
+
+## Setup
+
+1. Flash the depot image and the stock companion as in bench.md. The stock repeater is built like the companion (`-D LORA_FREQ=869.462 -D LORA_BW=62.5 -D LORA_SF=8 -D LORA_CR=8 -D LORA_TX_POWER=-9 -D ENABLE_ADVERT_ON_BOOT=0`), with `set repeat on` on first boot.
+2. Provision the depot with an invite: `mkhost invite create ...`, then `mkhost depot add --port <depot port> --invite-file invite.txt`. Keep the invite file; the run needs it to seal the record that makes the depot announce.
+3. The run goes from radio1, which holds the companion and the depot. The stock repeater is on radio2 and is reached through a line bridge, since the harness takes a serial path or `host:port` for each node. On radio2, bound to loopback, one client, no `fork`:
+
+   ```
+   socat TCP-LISTEN:7002,bind=127.0.0.1,reuseaddr /dev/serial/by-id/usb-Seeed_Studio_Seeed_Wio_Tracker_L1_95DD5F2947A8BD78-if00,raw,echo=0
+   ```
+
+   On radio1, forward it: `ssh -N -L 7002:127.0.0.1:7002 pi@radio2`. Use only that one port on radio2; it also carries other kit. Stop the bridge and the tunnel after the run.
+4. Bench file on radio1, `compat.toml`:
+
+   ```toml
+   [[node]]
+   name = "wio1"
+   port = "/dev/serial/by-id/usb-Seeed_Studio_Seeed_Wio_Tracker_L1_96C541B5A173E1AE-if00"
+   role = "companion"
+
+   [[node]]
+   name = "wio2"
+   port = "127.0.0.1:7002"
+   role = "repeater"
+
+   [[node]]
+   name = "heltec"
+   port = "/dev/serial/by-path/platform-fd500000.pcie-pci-0000:01:00.0-usb-0:1.2:1.0-port0"
+   role = "depot"
+   ```
+
+## Run
+
+Dry run first: it opens nothing and prints the nodes, the settings the guard needs and the plan.
+
+```
+mkhost bench compat --bench compat.toml --invite-file invite.txt
+mkhost bench compat --bench compat.toml --invite-file invite.txt --transmit --out bench-runs
+```
+
+Opening the depot's port resets a Heltec V3; the run waits 3 s for its boot output. Evidence goes to `bench-runs/compat-<unix time>/`: `notes.txt` (one line per step, every CLI reply, every packet the companion heard with its hex), `frames.txt` (every companion frame), `summary.txt` (each node's settings, firmware, key and verdict). The run takes about 6 minutes.
+
+## What passes
+
+The guard first: every node reports the bench settings (`get radio`, `get tx` on the repeaters, the companion's self info) or nothing transmits. A node that moves off them is refused again before each transmit. The harness sends only `advert` and `advert.zerohop` over a CLI and never `set`, `tempradio` or `reboot`.
+
+| Step | Passes when |
+|---|---|
+| Stock repeater flood advert heard | the companion hears the baseline advert |
+| Depot flood advert matches stock | header, path (none), flags, location block and name form equal; key, timestamp, signature and name may differ |
+| Stock repeater relays the depot advert | the companion hears the same payload with one hash added, the stock repeater's |
+| Companion accepts the depot advert | the companion pushes an advert for the depot's key (it checks the signature) |
+| Zero-hop adverts match stock | as for the flood advert, direct route |
+| Repeaters list each other as neighbours | `neighbors` on each shows the other's key |
+| Stock repeater relays the companion's advert and channel text | one hop, its own hash |
+| Depot relay equals stock relay | same route, type and payload, same path but for the last hash |
+| Both repeaters count the companion's packets | `stats-packets` `recv` grows on each |
+| Trace through the stock repeater, and through the depot | `PUSH_CODE_TRACE_DATA` returns the hash and an SNR |
+| Depot announces | after the run puts a sealed record on air (flood, path set to the stock repeater's hash), the companion hears direct `GRP_DATA` that opens under the invite's keys |
+| Stock repeater forwards a depot announcement | the same announcement is heard with its path used up, after the depot sent it along the stock repeater's hash |
+
+The run passes when no step fails. Steps not run are listed on the last line of `notes.txt`; a release run should have none.
+
+## Not covered
+
+- Advert signatures are not verified by the host (no Ed25519 there). The companion accepting the advert stands for it.
+- `get radio` and `get tx` report stored settings, not what the radio runs after a `tempradio`. Bench images refuse `tempradio`.
+- The check is on the companion's rx log, so packets over 173 bytes are not seen.
+- Packets of the depot's own protocol other than announcements (replays, requests) are the bench tests' business, not this one's.
+
+## Record
+
+One line per run on a release candidate. A run passes only with the verdict `PASS` on the commit shown; the SHA is the firmware commit the depot image was built from.
+
+| Tested commit | Date | meshkeep-core commit | Stock | Result | Evidence |
+|---|---|---|---|---|---|
+| | | | | | |
