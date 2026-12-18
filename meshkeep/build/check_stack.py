@@ -1,15 +1,21 @@
 #!/usr/bin/env python3
-"""Checks a depot image's loop stack: check_stack.py ENV_BUILD_DIR nrf52|esp32s3.
+"""Checks a depot or probe image's loop stack: check_stack.py ENV_BUILD_DIR nrf52|esp32s3.
 
-The ELF must carry the depot's loop stack (meshkeep/depot/stack.cpp): on
+The ELF must carry the shared loop stack (meshkeep/common/stack.cpp): on
 ESP32 a strong getArduinoLoopTaskStackSize, on nRF52 __wrap_xTaskCreate.
-Then the core's deepest stack on the CONFIGURE path (mk_proto_rx) and at
-start (mk_init), from meshkeep/core/tools/stack-report.py, must leave
-MARGIN bytes of the loop stack for the C++ frames above it and headroom.
+Then the core's deepest stack on the image's entry points, from
+meshkeep/core/tools/stack-report.py, must leave MARGIN bytes of the loop
+stack for the C++ frames above it and headroom.
 
-meshkeep-spec#296. Run after `pio run -e <depot env>`.
+Probe images check the member entry points mk_configure, mk_start, mk_rx
+and mk_init. Depot images check mk_proto_rx and mk_init, plus the depot
+receive path through mk_rx on the depot-only graph (member, outbox and sync
+removed, as on a depot image).
+
+meshkeep-spec#296. Run after `pio run -e <depot or probe env>`.
 """
 import glob
+import importlib.util
 import os
 import re
 import subprocess
@@ -32,26 +38,68 @@ pkgs = os.path.expanduser("~/.platformio/packages/")
 elf = os.path.join(build, "firmware.elf")
 # meshkeep/build/rust.py: one Rust target dir for every env, beside the env dirs.
 lib = os.path.join(os.path.dirname(os.path.abspath(build)), "meshkeep-rust", target, "firmware", "libmeshkeep_ffi.a")
+env_dir = os.path.basename(os.path.abspath(build))
+is_probe = env_dir.startswith("mk_probe_")
 
 
 def define(name):
-    text = open(os.path.join(root, "meshkeep", "depot", "stack.h")).read()
-    want = "defined(ESP32)" if platform == "esp32s3" else "#else"
-    block = text.split(want, 1)[1]
-    m = re.search(r"#define %s \((\d+) \* 1024\)" % name, block)
+    text = open(os.path.join(root, "meshkeep", "common", "stack.h")).read()
+    if "#if defined(MESHKEEP_PROBE)" in text:
+        after = text.split("#if defined(MESHKEEP_PROBE)", 1)[1]
+        if is_probe:
+            block = after.split("#else", 1)[0]
+        else:
+            block = after.split("#else", 1)[1]
+        text = block
+    m = re.search(r"#define %s \((\d+) \* 1024\)" % name, text)
+    if not m:
+        sys.exit("check_stack: %s not found in stack.h" % name)
     return int(m.group(1)) * 1024
+
+
+def check_linked(syms):
+    if platform == "esp32s3":
+        ok = syms.get("_Z27getArduinoLoopTaskStackSizev") == "T"
+        print("getArduinoLoopTaskStackSize: %s" % syms.get("_Z27getArduinoLoopTaskStackSizev", "absent"))
+    else:
+        ok = "__wrap_xTaskCreate" in syms
+        print("__wrap_xTaskCreate: %s" % ("present" if ok else "absent"))
+    if not ok:
+        sys.exit("check_stack: the loop stack is not linked")
+
+
+def check_depot_rx(path, budget):
+    """The depot receive path on the depot-only call graph."""
+    spec = importlib.util.spec_from_file_location("stack_report", path)
+    sr = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(sr)
+    text = subprocess.run([objdump, "-dr", "--no-show-raw-insn", lib], capture_output=True,
+                          text=True, check=True).stdout
+    frames, calls, _ = (sr.thumb if arch == "thumb" else sr.xtensa)(text.splitlines())
+    names = sr.demangle(sorted(frames))
+
+    def depot_only(fn):
+        name = sr.short(names.get(fn, fn))
+        return not any(m in name for m in ("meshkeep_core::member", "meshkeep_core::outbox", "meshkeep_core::sync"))
+
+    frames = {f: v for f, v in frames.items() if depot_only(f)}
+    calls = {f: {c for c in cs if c in frames} for f, cs in calls.items()}
+    found = [f for f in frames if sr.bare(names.get(f, f)).endswith(sr.bare("mk_rx"))]
+    if len(found) != 1:
+        sys.exit("check_stack: --check mk_rx matches %d functions" % len(found))
+    total, code_path = sr.worst(found[0], frames, calls, {}, set())
+    sr.show("Path from mk_rx (depot graph)", total, code_path, frames, names)
+    if total > budget:
+        print("Over budget: mk_rx (depot) %d > %d" % (total, budget))
+        return 1
+    return 0
 
 
 nm = subprocess.run([pkgs + prefix + "nm", elf], capture_output=True, text=True, check=True).stdout
 syms = {line.split()[-1]: line.split()[-2] for line in nm.splitlines() if len(line.split()) >= 2}
-if platform == "esp32s3":
-    ok = syms.get("_Z27getArduinoLoopTaskStackSizev") == "T"
-    print("getArduinoLoopTaskStackSize: %s" % syms.get("_Z27getArduinoLoopTaskStackSizev", "absent"))
-else:
-    ok = "__wrap_xTaskCreate" in syms
-    print("__wrap_xTaskCreate: %s" % ("present" if ok else "absent"))
-if not ok:
-    sys.exit("check_stack: the depot loop stack is not linked")
+if is_probe and "mk_probe_run" not in syms:
+    sys.exit("check_stack: probe image has no mk_probe_run")
+check_linked(syms)
 
 stack = define("MK_LOOP_STACK_BYTES")
 budget = stack - MARGIN
@@ -62,6 +110,14 @@ if arch == "thumb":
 else:
     objdump = pkgs + prefix + "objdump"
 print("loop stack %d bytes, core budget %d (margin %d)" % (stack, budget, MARGIN), flush=True)
-sys.exit(subprocess.call([sys.executable, os.path.join(root, "meshkeep", "core", "tools", "stack-report.py"),
-                          "--arch", arch, "--objdump", objdump, "--top", "5",
-                          "--check", "mk_proto_rx:%d" % budget, "--check", "mk_init:%d" % budget, lib]))
+checks = ["mk_configure", "mk_start", "mk_rx", "mk_init"] if is_probe else ["mk_proto_rx", "mk_init"]
+cmd = [sys.executable, os.path.join(root, "meshkeep", "core", "tools", "stack-report.py"),
+       "--arch", arch, "--objdump", objdump, "--top", "5"]
+for name in checks:
+    cmd += ["--check", "%s:%d" % (name, budget)]
+cmd.append(lib)
+rc = subprocess.call(cmd)
+rc_depot = 0
+if not is_probe:
+    rc_depot = check_depot_rx(os.path.join(root, "meshkeep", "core", "tools", "stack-report.py"), budget)
+sys.exit(rc or rc_depot)
