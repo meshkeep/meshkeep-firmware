@@ -1,6 +1,6 @@
 // Keyed records as two-slot files over a small filesystem interface
 // (meshkeep/depot/glue.h has the file codec). The table holds at most
-// MESHKEEP_RECORDS_MAX records: 32 for depots, 96 for companions.
+// MESHKEEP_RECORDS_MAX records; depots build with 32.
 #pragma once
 
 #include <stddef.h>

@@ -12,6 +12,8 @@
 #include <bootloader_random.h>
 #include <esp_heap_caps.h>
 #include <esp_system.h>
+// TODO(S16): the entropy source asks the depot WiFi manager whether RF is on;
+// give platform a role hook for the companion's BLE and WiFi state.
 #include "manager.h"
 #elif defined(NRF52_PLATFORM)
 #include <nrf.h>

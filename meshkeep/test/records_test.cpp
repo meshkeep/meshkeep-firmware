@@ -118,42 +118,51 @@ static void test_put_get() {
 }
 
 static void test_load() {
-  reset_fs();
   uint8_t key[MK_KEY_LEN];
   make_key(key, 5, 2);
   const uint8_t val1[] = {10, 20};
   const uint8_t val2[] = {30, 40, 50};
-  // Write an older copy in slot a and a newer one in slot b.
   uint8_t buf[MK_RECORD_MAX + MK_REC_OVERHEAD];
+  const uint8_t *v = NULL;
+  size_t len = 0;
+
+  // Newest copy wins: an older copy in slot a and a newer one in slot b.
+  reset_fs();
   size_t n1 = mk_rec_encode(1, key, val1, sizeof val1, buf, sizeof buf);
   CHECK(fake_write(NULL, rec_path(key, 'a').c_str(), buf, n1));
   size_t n2 = mk_rec_encode(2, key, val2, sizeof val2, buf, sizeof buf);
   CHECK(fake_write(NULL, rec_path(key, 'b').c_str(), buf, n2));
-  // A damaged record file and a stray file.
-  std::string bad = rec_path(key, 'a');
+  mk_records_load();
+  CHECK(mk_records_get(key, &v, &len) == 1);
+  CHECK(len == sizeof val2 && memcmp(v, val2, len) == 0);
+
+  // A damaged record file is dropped and removed.
+  reset_fs();
   uint8_t other[MK_KEY_LEN];
   make_key(other, 5, 9);
-  bad = rec_path(other, 'a');
+  std::string bad = rec_path(other, 'a');
   const uint8_t junk[] = {1, 2, 3};
   CHECK(fake_write(NULL, bad.c_str(), junk, sizeof junk));
+  mk_records_load();
+  CHECK(mk_records_get(other, &v, &len) == 0);
+  CHECK(files.count(bad) == 0);
+
+  // A stray file is left alone.
+  reset_fs();
   CHECK(fake_write(NULL, "/mk/prefs", junk, sizeof junk));
+  mk_records_load();
+  CHECK(files.count("/mk/prefs") == 1);
+
   // A valid record stored under the wrong name is left alone.
+  reset_fs();
   uint8_t wrong[MK_KEY_LEN];
   make_key(wrong, 6, 3);
   std::string wrong_path = rec_path(key, 'a');
   size_t nw = mk_rec_encode(1, wrong, val1, sizeof val1, buf, sizeof buf);
   CHECK(fake_write(NULL, wrong_path.c_str(), buf, nw));
-
   mk_records_load();
-  const uint8_t *v = NULL;
-  size_t len = 0;
-  CHECK(mk_records_get(key, &v, &len) == 1);
-  CHECK(len == sizeof val2 && memcmp(v, val2, len) == 0);
-  CHECK(mk_records_get(other, &v, &len) == 0);
   CHECK(mk_records_get(wrong, &v, &len) == 0);
-  CHECK(files.count(bad) == 0);          // damaged record removed
-  CHECK(files.count("/mk/prefs") == 1);  // stray left alone
-  CHECK(files.count(wrong_path) == 1);   // misnamed record left alone
+  CHECK(files.count(wrong_path) == 1);
 }
 
 static void test_each_and_wipe() {
@@ -187,6 +196,10 @@ static void test_each_and_wipe() {
       },
       &ec);
   CHECK(ec.n == 4);
+  CHECK(ec.classes[0] == 1);
+  CHECK(ec.classes[1] == 4);
+  CHECK(ec.classes[2] == 7);
+  CHECK(ec.classes[3] == MK_CEIL_CLASS);
 
   // Strays: one of a wiped class, one of a kept class.
   uint8_t stray_wipe[MK_KEY_LEN], stray_keep[MK_KEY_LEN];

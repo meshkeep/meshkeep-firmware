@@ -57,7 +57,8 @@ bool mk_records_put(const uint8_t key[MK_KEY_LEN], const uint8_t *value, size_t 
     return ok;
   }
   if (e == NULL) {
-    mk_platform_log(NULL, 1, "record table full", 18);
+    static const char full[] = "record table full";
+    mk_platform_log(NULL, 1, full, sizeof full - 1);
     return false;
   }
   char next = e->used && e->slot == 'a' ? 'b' : 'a';
