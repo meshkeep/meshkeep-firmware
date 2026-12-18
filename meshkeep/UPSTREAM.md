@@ -32,7 +32,7 @@ Upstream publishes tags `companion-vX.Y.Z`, `repeater-vX.Y.Z` and `room-server-v
 6. Merge, then tag `meshkeep-vX.Y.Z-upstream-X.Y.Z` on `main`.
 7. The tag triggers the release build: see [RELEASE.md](RELEASE.md).
 
-Upstream's release, pages, stale-bot and pull-request workflows are disabled in this repo's settings (the files are untouched, so merges stay clean). Never push upstream tags to this fork and never re-enable those workflows: they would publish releases and a docs site from the fork. Only the `meshkeep` workflow runs. A `meshkeep-vX.Y.Z-upstream-A.B.C` tag builds firmware labelled `vX.Y.Z-upstream-A.B.C`.
+Upstream's release, pages, stale-bot and pull-request workflows are disabled in this repo's settings (the files are untouched, so merges stay clean). Never push upstream tags to this fork and never re-enable those workflows: they would publish releases and a docs site from the fork. Only the `meshkeep` and `meshkeep-release` workflows run. A `meshkeep-vX.Y.Z-upstream-A.B.C` tag builds firmware labelled `vX.Y.Z-upstream-A.B.C`.
 
 ## Rechecking the firmware facts
 
