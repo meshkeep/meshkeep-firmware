@@ -1,6 +1,6 @@
 // The page's QR encoder (meshkeep/web/assets/qr.js), decoded by jsQR, at
 // every length from version 1 to past the longest invite (209 characters,
-// version 10), in alphanumeric and byte mode.
+// version 8 at level M), in alphanumeric and byte mode.
 const { test, expect } = require("@playwright/test");
 const fs = require("node:fs");
 const path = require("node:path");
