@@ -14,7 +14,7 @@ The release workflow reads this file for 40-character commit SHAs and accepts a 
 
 One stock repeater, not two. Every node is on 869.462 MHz, 62.5 kHz, SF 8, CR 4/8, -9 dBm. The companion's rx log is the evidence: it hears everything the other two send. The repeater and the depot are driven and read over their serial CLI.
 
-The bench image repeats, like a real depot, so its relay and trace checks run. Its radio settings are forced to the bench settings at boot and `set repeat`, `set tx` and `tempradio` are refused.
+The bench image repeats, like a real depot, so its relay and trace checks run. Its radio settings and advert location policy (none, as in the stock repeater bench build, so both adverts have the same flags) are forced to the bench settings at boot and `set repeat`, `set tx` and `tempradio` are refused.
 
 ## Setup
 
@@ -73,8 +73,8 @@ The guard first: every node reports the bench settings (`get radio`, `get tx` on
 | Depot relay equals stock relay | same route, type and payload, same path but for the last hash |
 | Both repeaters count the companion's packets | `stats-packets` `recv` grows on each |
 | Trace through the stock repeater, and through the depot | `PUSH_CODE_TRACE_DATA` returns the hash and an SNR |
-| Depot announces | after the run puts a sealed record on air (flood, path set to the stock repeater's hash), the companion hears direct `GRP_DATA` that opens under the invite's keys |
-| Stock repeater forwards a depot announcement | the same announcement is heard with its path used up, after the depot sent it along the stock repeater's hash |
+| Depot announces | after the run puts a sealed record on air (flood, path set to the stock repeater's hash), the companion hears announcements: `RAW_CUSTOM` (type 0x0F) with marker 0x6B, version 1, link kind 1, from the invite's depot ID when the invite names one |
+| Stock repeater forwards a depot announcement | an announcement the depot sent along the stock repeater's hash is heard again, same payload, with the hash used up |
 
 The run passes when no step fails. Steps not run are listed on the last line of `notes.txt`; a release run should have none.
 
