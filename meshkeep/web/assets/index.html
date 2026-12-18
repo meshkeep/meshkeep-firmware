@@ -42,6 +42,8 @@ button:disabled{opacity:.5;cursor:default}
 .msg{min-height:1.4em;margin:.5rem 0 0;font-size:.9rem}
 .msg.bad{color:var(--bad)}.msg.good{color:var(--good)}
 .hint{color:var(--mute);font-size:.85rem;margin:.25rem 0 0}
+.next{font-weight:600;margin:.35rem 0 .25rem}
+#reissue #copy{width:100%;padding:.65rem .9rem;font-weight:600}
 .empty{color:var(--mute)}
 #qr{display:block;margin:.75rem 0;background:#fff;image-rendering:pixelated;width:min(100%,280px);height:auto}
 [hidden]{display:none!important}
@@ -113,10 +115,11 @@ button:disabled{opacity:.5;cursor:default}
 </form>
 <div id="reissue" hidden>
 <h3>Updated invite</h3>
-<p class="hint" id="reissue-text"></p>
+<p class="next" id="reissue-next">Give this invite to everyone, including your own app.</p>
 <canvas id="qr" width="1" height="1"></canvas>
+<div class="row"><button id="copy" type="button">Copy</button></div>
 <textarea id="reissue-invite" readonly spellcheck="false"></textarea>
-<div class="row"><button id="copy" class="quiet" type="button">Copy</button></div>
+<p class="hint" id="reissue-text"></p>
 </div>
 </section>
 <section class="card" id="pw-card">

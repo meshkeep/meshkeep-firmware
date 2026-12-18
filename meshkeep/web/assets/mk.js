@@ -532,7 +532,7 @@
 
   function showInvite(inv) {
     const text = String(inv.toText());
-    $("reissue-text").textContent = "Version " + inv.version + ", with this depot pinned. Import it into the app and share it with members.";
+    $("reissue-text").textContent = "Version " + inv.version + ", with this depot pinned.";
     $("reissue-invite").value = text;
     const qr = MkQr.encode(text);
     MkQr.draw($("qr"), qr, 4);

@@ -227,6 +227,26 @@ test("adding a channel pins a new depot ID in a reissued invite and its QR code"
   await expect(page.locator("#d-channels")).toHaveText("1 of 9");
 });
 
+test("after adding a channel the QR and Copy are offered with the sharing line", async ({ page, depot }) => {
+  await open(page, depot);
+  await claim(page);
+  await add(page, invite({ version: 3, secret: SECRET }), "");
+  await expect(page.locator("#add-msg")).toHaveText(/^Channel added as depot/);
+  await expect(page.locator("#reissue")).toBeVisible();
+  await expect(page.locator("#reissue-next")).toHaveText("Give this invite to everyone, including your own app.");
+  await expect(page.locator("#reissue-next")).toBeVisible();
+  const qr = page.locator("#qr");
+  await expect(qr).toBeVisible();
+  const reissued = await page.locator("#reissue-invite").inputValue();
+  expect(readInvite(reissued).version).toBe(4);
+  expect(await qrText(page)).toBe(reissued);
+  const copy = page.locator("#copy");
+  await expect(copy).toBeVisible();
+  await expect(copy).toHaveText("Copy");
+  await expect(copy).not.toHaveClass(/quiet/);
+  await expect(copy).toHaveCSS("font-weight", "600");
+});
+
 test("area paths are set by pasting the invite that pins the depot", async ({ page, depot }) => {
   await open(page, depot);
   await claim(page);
