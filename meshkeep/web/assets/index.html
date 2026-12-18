@@ -1,0 +1,149 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Meshkeep depot</title>
+<style>
+:root{--bg:#f6f7f9;--fg:#15181d;--mute:#5f6773;--card:#fff;--line:#dde1e6;--acc:#0b6bcb;--bad:#b42318;--good:#18794e;color-scheme:light dark}
+@media (prefers-color-scheme:dark){:root{--bg:#111418;--fg:#e8eaed;--mute:#9aa3ad;--card:#1a1e24;--line:#2c323a;--acc:#5aa9f5;--bad:#f97066;--good:#4cc38a}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--fg);font:15px/1.5 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
+header{display:flex;align-items:baseline;justify-content:space-between;gap:1rem;padding:1rem 1.25rem .5rem;max-width:56rem;margin:auto}
+h1{font-size:1.15rem;margin:0;font-weight:650;letter-spacing:-.01em}
+h2{font-size:1rem;margin:0 0 .75rem;font-weight:600}
+h3{font-size:.9rem;margin:1rem 0 .4rem;font-weight:600}
+#conn{font-size:.85rem;color:var(--mute)}
+#conn.off{color:var(--bad)}
+nav{display:flex;gap:.25rem;overflow-x:auto;padding:0 1.25rem;max-width:56rem;margin:auto;border-bottom:1px solid var(--line)}
+nav button{background:none;border:0;border-bottom:2px solid transparent;border-radius:0;color:var(--mute);padding:.6rem .5rem;font:inherit;cursor:pointer;white-space:nowrap}
+nav button[aria-selected=true]{color:var(--fg);border-bottom-color:var(--acc)}
+main{max-width:56rem;margin:auto;padding:1rem 1.25rem 3rem}
+section.card{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:1rem 1.1rem;margin-bottom:1rem}
+dl{display:grid;grid-template-columns:max-content 1fr;gap:.35rem 1.25rem;margin:0}
+dt{color:var(--mute)}dd{margin:0;font-variant-numeric:tabular-nums}
+table{width:100%;border-collapse:collapse;font-variant-numeric:tabular-nums}
+th,td{text-align:left;padding:.4rem .5rem .4rem 0;border-bottom:1px solid var(--line);vertical-align:top}
+th{color:var(--mute);font-weight:500;font-size:.85rem}
+code,.mono,textarea{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:.85rem}
+label{display:block;margin:.6rem 0 .25rem;color:var(--mute);font-size:.88rem}
+label.inline{display:flex;align-items:center;gap:.5rem;color:var(--fg);font-size:.95rem}
+input,select,textarea{font:inherit;color:inherit;background:var(--bg);border:1px solid var(--line);border-radius:7px;padding:.45rem .55rem;width:100%;max-width:100%}
+input[type=checkbox]{width:auto}
+textarea{min-height:4.5rem;resize:vertical;word-break:break-all}
+select{width:auto}
+button{font:inherit;cursor:pointer;border-radius:7px;padding:.45rem .9rem;border:1px solid var(--acc);background:var(--acc);color:#fff}
+button.quiet{background:none;color:var(--acc)}
+button.danger{border-color:var(--bad);background:none;color:var(--bad)}
+button.danger.armed{background:var(--bad);color:#fff}
+button:disabled{opacity:.5;cursor:default}
+.row{display:flex;gap:.5rem;align-items:center;flex-wrap:wrap;margin-top:.75rem}
+.msg{min-height:1.4em;margin:.5rem 0 0;font-size:.9rem}
+.msg.bad{color:var(--bad)}.msg.good{color:var(--good)}
+.hint{color:var(--mute);font-size:.85rem;margin:.25rem 0 0}
+.empty{color:var(--mute)}
+#qr{display:block;margin:.75rem 0;background:#fff;image-rendering:pixelated;width:min(100%,280px);height:auto}
+[hidden]{display:none!important}
+</style>
+</head>
+<body>
+<header><h1>Meshkeep depot</h1><span id="conn">Connecting</span></header>
+<nav id="tabs" role="tablist">
+<button role="tab" data-view="depot" aria-selected="true">Depot</button>
+<button role="tab" data-view="channels">Channels</button>
+<button role="tab" data-view="announcements">Announcements</button>
+<button role="tab" data-view="provisioning">Provisioning</button>
+<button role="tab" data-view="settings">Settings</button>
+</nav>
+<main>
+<p id="fatal" class="msg bad" hidden></p>
+
+<section id="lock" class="card" hidden>
+<h2 id="lock-title">Unlock</h2>
+<p id="lock-text" class="hint"></p>
+<form id="lock-form" autocomplete="off">
+<label for="pw">Provisioning password</label>
+<input id="pw" type="password" autocomplete="current-password">
+<div id="pw2-row" hidden><label for="pw2">Repeat password</label><input id="pw2" type="password" autocomplete="new-password"></div>
+<div class="row"><button id="lock-go" type="submit">Unlock</button></div>
+<p id="lock-msg" class="msg"></p>
+</form>
+</section>
+
+<section id="v-depot" class="card view">
+<h2>Depot</h2>
+<dl>
+<dt>Core version</dt><dd id="d-version"></dd>
+<dt>Running time</dt><dd id="d-running"></dd>
+<dt>Store</dt><dd id="d-store"></dd>
+<dt>Store used</dt><dd id="d-used"></dd>
+<dt>Faults</dt><dd id="d-faults"></dd>
+<dt>Channels</dt><dd id="d-channels"></dd>
+<dt>ESP-NOW</dt><dd id="d-espnow"></dd>
+<dt>Password</dt><dd id="d-password"></dd>
+</dl>
+</section>
+
+<section id="v-channels" class="card view" hidden>
+<h2>Channels</h2>
+<table><thead><tr><th>Channel</th><th>Depot ID</th><th>Epoch</th><th>Held</th><th>Oldest</th><th>Area paths</th><th></th></tr></thead>
+<tbody id="ch-rows"></tbody></table>
+<p id="ch-msg" class="msg"></p>
+</section>
+
+<section id="v-announcements" class="card view" hidden>
+<h2>Announcements</h2>
+<div id="ann"></div>
+<p id="ann-msg" class="msg"></p>
+</section>
+
+<section id="v-provisioning" class="view" hidden>
+<section class="card">
+<h2>Add a channel</h2>
+<form id="add-form" autocomplete="off">
+<label for="invite">Invite</label>
+<textarea id="invite" placeholder="MESHKEEP:..." spellcheck="false"></textarea>
+<label for="paths">Area paths</label>
+<textarea id="paths" placeholder="a1 b2 c3" spellcheck="false"></textarea>
+<p class="hint">One path per line: repeater prefixes in hex, nearest first. Up to 8.</p>
+<label class="inline"><input id="clear-paths" type="checkbox"> Clear area paths</label>
+<div class="row"><button id="add-go" type="submit">Add to depot</button></div>
+<p id="add-msg" class="msg"></p>
+</form>
+<div id="reissue" hidden>
+<h3>Updated invite</h3>
+<p class="hint" id="reissue-text"></p>
+<canvas id="qr" width="1" height="1"></canvas>
+<textarea id="reissue-invite" readonly spellcheck="false"></textarea>
+<div class="row"><button id="copy" class="quiet" type="button">Copy</button></div>
+</div>
+</section>
+<section class="card" id="pw-card">
+<h2>Change password</h2>
+<form id="pw-form" autocomplete="off">
+<label for="new-pw">New password</label><input id="new-pw" type="password" autocomplete="new-password">
+<label for="new-pw2">Repeat password</label><input id="new-pw2" type="password" autocomplete="new-password">
+<div class="row"><button id="pw-go" type="submit">Change password</button></div>
+<p id="pw-msg" class="msg"></p>
+</form>
+</section>
+</section>
+
+<section id="v-settings" class="card view" hidden>
+<h2>Settings</h2>
+<form id="set-form">
+<p id="set-none" class="empty" hidden>This depot has no ESP-NOW.</p>
+<div id="set-fields">
+<label class="inline"><input id="espnow" type="checkbox"> ESP-NOW sync</label>
+<label for="espnow-ch">ESP-NOW channel</label>
+<select id="espnow-ch"></select>
+<p class="hint">Must match the event's invite.</p>
+<div class="row"><button id="set-go" type="submit">Save</button></div>
+</div>
+<p id="set-msg" class="msg"></p>
+</form>
+</section>
+</main>
+<script type="module" src="/mk.js"></script>
+</body>
+</html>

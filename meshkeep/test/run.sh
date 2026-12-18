@@ -10,7 +10,6 @@ c++ -std=c++11 -Wall -Wextra -Werror -I meshkeep/wifi \
 "$out/wifi_test"
 c++ -std=c++11 -Wall -Wextra -Werror -I meshkeep/web meshkeep/web/ws.cpp meshkeep/test/web_test.cpp -o "$out/web_test"
 "$out/web_test"
-python3 meshkeep/web/tools/embed.py --check
 # Bench images: the flags are the ones [meshkeep_bench] gives the bench envs.
 bench_flags=$(sed -n '/^\[meshkeep_bench\]/,/^$/p' meshkeep/platformio.ini | sed -n 's/^  \(-D [A-Z_]*=[-0-9.]*\)$/\1/p')
 c++ -std=c++11 -Wall -Wextra -Werror $bench_flags -I meshkeep/depot meshkeep/test/bench_test.cpp -o "$out/bench_test"

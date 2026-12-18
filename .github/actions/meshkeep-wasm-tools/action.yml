@@ -1,0 +1,23 @@
+name: Meshkeep wasm tools
+description: Rust 1.93.1 with wasm32-unknown-unknown and wasm-bindgen-cli at the version meshkeep-wasm pins, for the web page (meshkeep/web/tools/assets.py).
+runs:
+  using: composite
+  steps:
+    - uses: dtolnay/rust-toolchain@1.93.1
+      with:
+        targets: wasm32-unknown-unknown
+
+    - name: wasm-bindgen version
+      id: v
+      shell: bash
+      run: echo "version=$(sed -nE 's/^wasm-bindgen = "=([0-9.]+)".*/\1/p' meshkeep/core/crates/meshkeep-wasm/Cargo.toml)" >> "$GITHUB_OUTPUT"
+
+    - uses: actions/cache@v5
+      id: cache
+      with:
+        path: ~/.cargo/bin/wasm-bindgen
+        key: wasm-bindgen-cli-${{ steps.v.outputs.version }}-${{ runner.os }}
+
+    - if: steps.cache.outputs.cache-hit != 'true'
+      shell: bash
+      run: cargo +1.93.1 install wasm-bindgen-cli --version "${{ steps.v.outputs.version }}" --locked --bin wasm-bindgen

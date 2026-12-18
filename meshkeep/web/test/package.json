@@ -1,0 +1,12 @@
+{
+  "name": "meshkeep-web-test",
+  "private": true,
+  "description": "Browser tests of the depot page (meshkeep-spec#82)",
+  "scripts": {
+    "test": "playwright test"
+  },
+  "devDependencies": {
+    "@playwright/test": "1.65.2",
+    "jsqr": "1.4.0"
+  }
+}
