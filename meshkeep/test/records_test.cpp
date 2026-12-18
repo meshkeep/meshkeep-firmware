@@ -136,6 +136,18 @@ static void test_load() {
   CHECK(mk_records_get(key, &v, &len) == 1);
   CHECK(len == sizeof val2 && memcmp(v, val2, len) == 0);
 
+  // Newest copy wins in the other direction too: newer in slot a, older in
+  // slot b. Slot a loads first in sorted order, so this catches a missing
+  // sequence comparison.
+  reset_fs();
+  n1 = mk_rec_encode(1, key, val1, sizeof val1, buf, sizeof buf);
+  CHECK(fake_write(NULL, rec_path(key, 'b').c_str(), buf, n1));
+  n2 = mk_rec_encode(2, key, val2, sizeof val2, buf, sizeof buf);
+  CHECK(fake_write(NULL, rec_path(key, 'a').c_str(), buf, n2));
+  mk_records_load();
+  CHECK(mk_records_get(key, &v, &len) == 1);
+  CHECK(len == sizeof val2 && memcmp(v, val2, len) == 0);
+
   // A damaged record file is dropped and removed.
   reset_fs();
   uint8_t other[MK_KEY_LEN];
