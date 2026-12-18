@@ -10,6 +10,8 @@
 #include "glue.h"
 #include "manager.h"
 #include "meshkeep.h"
+#include "platform.h"
+#include "records.h"
 #include "server.h"
 #include "stack.h"
 
@@ -19,15 +21,8 @@
 
 #if defined(ESP32)
 #include <SPIFFS.h>
-#include <bootloader_random.h>
-#include <esp_heap_caps.h>
-#include <esp_system.h>
 #elif defined(NRF52_PLATFORM)
 #include <CustomLFS.h>
-#include <nrf.h>
-#include <nrf_sdm.h>
-#include <nrf_soc.h>
-#include <unistd.h>
 using namespace Adafruit_LittleFS_Namespace;
 #else
 #error "Meshkeep depot: no platform glue for this board"
@@ -59,143 +54,18 @@ static size_t budget;
 static uint8_t chan_state[256];
 
 static uint8_t out_buf[MK_RECORD_MAX];
-static uint8_t file_buf[MK_RECORD_MAX + MK_REC_OVERHEAD];
 
 // ---- Time ----
 
 // MeshCore's millis() wraps after 49.7 days; the core takes 64 bits.
 static mk_now now_ms() {
-  static uint32_t last;
-  static uint64_t high;
-  uint32_t m = millis();
-  if (m < last) high += 1ULL << 32;
-  last = m;
   mk_now n;
-  n.mono_ms = high | m;
+  n.mono_ms = mk_platform_mono_ms();
   n.unix_s = 0;  // a depot needs no clock
   return n;
 }
 
-// ---- Platform callbacks ----
-
-static void on_random(void *, uint8_t *p, size_t n) {
-#if defined(ESP32)
-  // esp_fill_random is a true RNG only while RF or the bootloader entropy
-  // source is on (meshkeep-spec#228). Depots run no BLE, and WiFi only while
-  // the access point is on; the source must not run beside the radio. It
-  // holds the SAR ADC, which battery sense also uses, so it is on only for
-  // each draw.
-  bool rf = mkw_rf_on();
-  if (!rf) bootloader_random_enable();
-  esp_fill_random(p, n);
-  if (!rf) bootloader_random_disable();
-#else
-  uint8_t sd = 0;
-  sd_softdevice_is_enabled(&sd);
-  if (sd) {
-    while (n > 0) {
-      uint8_t avail = 0;
-      sd_rand_application_bytes_available_get(&avail);
-      if (avail == 0) continue;
-      uint8_t k = avail < n ? avail : (uint8_t)n;
-      if (sd_rand_application_vector_get(p, k) == NRF_SUCCESS) {
-        p += k;
-        n -= k;
-      }
-    }
-    return;
-  }
-  NRF_RNG->CONFIG = RNG_CONFIG_DERCEN_Msk;  // bias correction
-  NRF_RNG->TASKS_START = 1;
-  while (n > 0) {
-    NRF_RNG->EVENTS_VALRDY = 0;
-    while (NRF_RNG->EVENTS_VALRDY == 0) {
-    }
-    *p++ = (uint8_t)NRF_RNG->VALUE;
-    n--;
-  }
-  NRF_RNG->TASKS_STOP = 1;
-#endif
-}
-
-// What malloc guarantees: 4 bytes on ESP-IDF 4.4, 8 on nRF52's newlib. A
-// larger alignment is over-allocated, with the block's start stored just
-// below the result.
-#if defined(ESP32)
-static const size_t MALLOC_ALIGN = 4;
-static void *raw_alloc(size_t n) {
-  // PSRAM first where the board has it (Heltec V4, T3-S3), else internal.
-  return heap_caps_malloc_prefer(n, 2, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT, MALLOC_CAP_8BIT);
-}
-#else
-static const size_t MALLOC_ALIGN = 8;
-static void *raw_alloc(size_t n) {
-  return malloc(n);
-}
-#endif
-
-static void *on_alloc(void *, size_t size, size_t align) {
-  if (align <= MALLOC_ALIGN) return raw_alloc(size);
-  uint8_t *raw = (uint8_t *)raw_alloc(size + align + sizeof(void *));
-  if (raw == NULL) return NULL;
-  uintptr_t p = ((uintptr_t)raw + sizeof(void *) + align - 1) & ~(uintptr_t)(align - 1);
-  ((void **)p)[-1] = raw;
-  return (void *)p;
-}
-
-static void on_free(void *, void *p, size_t, size_t align) {
-  if (align <= MALLOC_ALIGN) {
-    free(p);
-  } else if (p != NULL) {
-    free(((void **)p)[-1]);
-  }
-}
-
-static void on_log(void *, uint8_t level, const char *msg, size_t len) {
-  if (level <= 3) Serial.printf("meshkeep: %.*s\r\n", (int)len, msg);
-}
-
-static void reboot_now() {
-  Serial.flush();
-#if defined(ESP32)
-  esp_restart();
-#else
-  NVIC_SystemReset();
-#endif
-  for (;;) {
-  }
-}
-
-static void on_panic(void *, const char *msg, size_t len) {
-  Serial.printf("meshkeep: panic: %.*s\r\n", (int)len, msg);
-  reboot_now();
-}
-
-// Bytes free on the heap now.
-static size_t free_heap() {
-#if defined(ESP32)
-  return heap_caps_get_free_size(MALLOC_CAP_8BIT);  // PSRAM included where present
-#else
-  // newlib grows the heap with sbrk up to __HeapLimit.
-  extern char __HeapLimit;
-  char *top = (char *)sbrk(0);
-  return top < &__HeapLimit ? (size_t)(&__HeapLimit - top) : 0;
-#endif
-}
-
 static mk_heap heap_fig;
-
-// Takes a reading. On nRF52 the largest block is the whole gap above the
-// break, and the minimum is the lowest reading seen (taken every loop pass).
-static void heap_read() {
-  size_t f = free_heap();
-#if defined(ESP32)
-  mk_heap_note(&heap_fig, f, heap_caps_get_largest_free_block(MALLOC_CAP_8BIT));
-  heap_fig.min_free = heap_caps_get_minimum_free_size(MALLOC_CAP_8BIT);
-#else
-  mk_heap_note(&heap_fig, f, f);
-#endif
-}
 
 // ---- Records ----
 // Keyed records as files under /mk, two slots each (glue.h). SPIFFS on
@@ -277,64 +147,18 @@ template <typename F> static void fs_each(F fn) {
 }
 #endif
 
-static void rec_path(const uint8_t key[MK_KEY_LEN], char slot, char *out, size_t cap) {
-  char name[MK_REC_NAME_LEN + 1];
-  mk_rec_name(key, slot, name);
-  snprintf(out, cap, "%s/%s", MK_REC_DIR, name);
+static bool rfs_begin(void *) { return fs_begin(); }
+static bool rfs_read(void *, const char *path, uint8_t *buf, size_t cap, size_t *n) {
+  return fs_read(path, buf, cap, n);
 }
-
-// The current copy of each record: which slot, which sequence.
-struct rec_entry {
-  bool used;
-  char slot;
-  uint32_t seq;
-  uint8_t key[MK_KEY_LEN];
-};
-static const int MAX_RECORDS = 32;
-static rec_entry recs[MAX_RECORDS];
-
-static rec_entry *rec_find(const uint8_t key[MK_KEY_LEN], bool make) {
-  rec_entry *free_slot = NULL;
-  for (int i = 0; i < MAX_RECORDS; i++) {
-    if (recs[i].used && memcmp(recs[i].key, key, MK_KEY_LEN) == 0) return &recs[i];
-    if (!recs[i].used && free_slot == NULL) free_slot = &recs[i];
-  }
-  if (!make || free_slot == NULL) return NULL;
-  memset(free_slot, 0, sizeof *free_slot);
-  memcpy(free_slot->key, key, MK_KEY_LEN);
-  return free_slot;
+static bool rfs_write(void *, const char *path, const uint8_t *p, size_t n) {
+  return fs_write(path, p, n);
 }
-
-// Writes or (empty value) deletes one record. True once durable.
-static bool rec_put(const uint8_t key[MK_KEY_LEN], const uint8_t *value, size_t len) {
-  char path[48];
-  rec_entry *e = rec_find(key, len > 0);
-  if (len == 0) {
-    rec_path(key, 'a', path, sizeof path);
-    bool ok = fs_remove(path);
-    rec_path(key, 'b', path, sizeof path);
-    ok = fs_remove(path) && ok;
-    if (ok && e != NULL) e->used = false;
-    return ok;
-  }
-  if (e == NULL) {
-    Serial.println("meshkeep: record table full");
-    return false;
-  }
-  char next = e->used && e->slot == 'a' ? 'b' : 'a';
-  size_t n = mk_rec_encode(e->used ? e->seq + 1 : 1, key, value, len, file_buf, sizeof file_buf);
-  if (n == 0) return false;
-  rec_path(key, next, path, sizeof path);
-  if (!fs_write(path, file_buf, n)) return false;
-  if (e->used) {
-    rec_path(key, e->slot, path, sizeof path);
-    fs_remove(path);  // the new copy already wins on sequence
-  }
-  e->seq = e->used ? e->seq + 1 : 1;
-  e->slot = next;
-  e->used = true;
-  return true;
+static bool rfs_remove(void *, const char *path) { return fs_remove(path); }
+static void rfs_each(void *, void (*fn)(void *, const char *), void *fn_ctx) {
+  fs_each([&](const char *name) { fn(fn_ctx, name); });
 }
+static const mk_record_fs rec_fs = {NULL, rfs_begin, rfs_read, rfs_write, rfs_remove, rfs_each};
 
 // ---- Ceiling copies (microSD) ----
 // A card can lose a run of trailing synced records, so the core saves each
@@ -348,17 +172,11 @@ static bool ceil_load(mk_ceil *c) {
   memset(c, 0, sizeof *c);
   uint8_t key[MK_KEY_LEN];
   mk_ceil_key(key);
-  rec_entry *e = rec_find(key, false);
-  if (e == NULL) return true;
-  char path[48];
-  rec_path(key, e->slot, path, sizeof path);
-  size_t n = 0;
-  uint32_t seq;
-  uint8_t k[MK_KEY_LEN];
   const uint8_t *v;
   size_t len;
-  if (!fs_read(path, file_buf, sizeof file_buf, &n) || !mk_rec_decode(file_buf, n, &seq, k, &v, &len) ||
-      !mk_ceil_decode(v, len, c)) {
+  int r = mk_records_get(key, &v, &len);
+  if (r == 0) return true;
+  if (r < 0 || !mk_ceil_decode(v, len, c)) {
     Serial.println("meshkeep: ceiling record unreadable");
     memset(c, 0, sizeof *c);
     return false;
@@ -387,74 +205,31 @@ static int32_t on_ceil_save(void *, uint32_t time_s, uint8_t has_send, uint8_t s
   uint8_t v[MK_CEIL_VALUE_MAX], key[MK_KEY_LEN];
   size_t n = mk_ceil_encode(&c, v, sizeof v);
   mk_ceil_key(key);
-  return n > 0 && rec_put(key, v, n) ? 0 : -1;
+  return n > 0 && mk_records_put(key, v, n) ? 0 : -1;
 }
 #endif
 
-// Loads every record file into the table, newest copy of each key.
-static void rec_load() {
-  memset(recs, 0, sizeof recs);
-  fs_each([](const char *name) {
-    if (mk_rec_name_class(name) < 0) return;
-    char path[48];
-    snprintf(path, sizeof path, "%s/%s", MK_REC_DIR, name);
-    size_t n = 0;
-    uint32_t seq;
-    uint8_t key[MK_KEY_LEN];
-    const uint8_t *v;
-    size_t len;
-    if (!fs_read(path, file_buf, sizeof file_buf, &n) || !mk_rec_decode(file_buf, n, &seq, key, &v, &len)) {
-      Serial.printf("meshkeep: dropping damaged record %s\r\n", name);
-      fs_remove(path);
-      return;
-    }
-    char want[MK_REC_NAME_LEN + 1];
-    mk_rec_name(key, name[MK_REC_NAME_LEN - 1], want);
-    if (strcmp(want, name) != 0) return;  // not where this key lives
-    rec_entry *e = rec_find(key, true);
-    if (e == NULL) return;
-    if (e->used && e->seq >= seq) return;
-    e->used = true;
-    e->seq = seq;
-    e->slot = name[MK_REC_NAME_LEN - 1];
-  });
+// Gives every current record to the core, before mk_start.
+static bool restore_record(void *, const uint8_t key[MK_KEY_LEN], const uint8_t *v, size_t len) {
+  if (key[0] == MK_CEIL_CLASS) return true;  // the firmware's own, not the core's
+  int32_t r = mk_restore(core, key, v, len);
+  // A newer record is kept for the firmware that wrote it; mk_start then
+  // refuses and says so.
+  if (r != MK_OK) Serial.printf("meshkeep: record class %u not restored (%ld)\r\n", key[0], (long)r);
+  return true;
 }
 
-// Gives every current record to the core, before mk_start.
 static void rec_restore() {
-  char path[48];
-  for (int i = 0; i < MAX_RECORDS; i++) {
-    if (!recs[i].used) continue;
-    rec_path(recs[i].key, recs[i].slot, path, sizeof path);
-    size_t n = 0;
-    uint32_t seq;
-    uint8_t key[MK_KEY_LEN];
-    const uint8_t *v;
-    size_t len;
-    if (!fs_read(path, file_buf, sizeof file_buf, &n) || !mk_rec_decode(file_buf, n, &seq, key, &v, &len)) continue;
-    if (key[0] == MK_CEIL_CLASS) continue;  // the firmware's own, not the core's
-    int32_t r = mk_restore(core, key, v, len);
-    // A newer record is kept for the firmware that wrote it; mk_start then
-    // refuses and says so.
-    if (r != MK_OK) Serial.printf("meshkeep: record class %u not restored (%ld)\r\n", key[0], (long)r);
-  }
+  mk_records_each(restore_record, NULL);
 }
 
 // DEPOT_RESET: records of classes 4 to 7 and the ceiling copies go, member records stay.
+static bool wipe_class(uint8_t cls) {
+  return (cls >= 4 && cls <= 7) || cls == MK_CEIL_CLASS;
+}
+
 static bool rec_wipe() {
-  bool ok = true;
-  for (int i = 0; i < MAX_RECORDS; i++) {
-    if (recs[i].used && ((recs[i].key[0] >= 4 && recs[i].key[0] <= 7) || recs[i].key[0] == MK_CEIL_CLASS)) ok = rec_put(recs[i].key, NULL, 0) && ok;
-  }
-  // Strays the table did not hold, such as an older slot.
-  fs_each([](const char *name) {
-    int cls = mk_rec_name_class(name);
-    if ((cls < 4 || cls > 7) && cls != MK_CEIL_CLASS) return;
-    char path[48];
-    snprintf(path, sizeof path, "%s/%s", MK_REC_DIR, name);
-    fs_remove(path);
-  });
-  return ok;
+  return mk_records_wipe(wipe_class);
 }
 
 // ---- Outputs and replies ----
@@ -486,7 +261,7 @@ static void drain_outputs() {
       return;
     }
     if (kind == MK_OUT_PERSIST) {
-      bool ok = rec_put(key, out_buf, len);
+      bool ok = mk_records_put(key, out_buf, len);
       if (!ok) Serial.printf("meshkeep: record class %u not written\r\n", key[0]);
       mk_persist_done(core, now_ms(), ok);
     } else if (kind == MK_OUT_EVENT) {
@@ -538,7 +313,7 @@ static void wipe_and_reboot(const uint8_t *frame, size_t len) {
   if (flagged) done = finish_wipe();
   if (!done) Serial.println(flagged ? "meshkeep: reset incomplete, finishing at boot" : "meshkeep: reset incomplete");
   delay(100);
-  reboot_now();
+  mk_platform_reboot();
 }
 
 static void drain_replies() {
@@ -561,12 +336,12 @@ static void drain_replies() {
 
 static bool start_core(const uint8_t own_prefix[4]) {
   char why[96];
-  fs_ok = fs_begin();
+  fs_ok = mk_records_begin(&rec_fs);
   if (!fs_ok) {
     snprintf(off_reason, sizeof off_reason, "record file system did not mount");
     return false;
   }
-  rec_load();
+  mk_records_load();
   store_ok = mk_blockdev_open(&store, why, sizeof why);
   size_t flag_len = 0;
   uint8_t flag_byte;
@@ -593,7 +368,7 @@ static bool start_core(const uint8_t own_prefix[4]) {
   }
   // WiFi is not counted: the depot never stays off for it. The access point
   // keeps its own floor and does not start without room (meshkeep/wifi).
-  heap_read();
+  mk_platform_heap_read(&heap_fig);
   heap_fig.start_free = heap_fig.free_now;
   size_t avail = heap_fig.free_now;
   if (avail < budget + MESHKEEP_HEAP_RESERVE) {
@@ -605,11 +380,11 @@ static bool start_core(const uint8_t own_prefix[4]) {
   mk_platform p;
   memset(&p, 0, sizeof p);
   p.size = sizeof p;
-  p.random = on_random;
-  p.alloc = on_alloc;
-  p.free = on_free;
-  p.log = on_log;
-  p.panic = on_panic;
+  p.random = mk_platform_random;
+  p.alloc = mk_platform_alloc;
+  p.free = mk_platform_free;
+  p.log = mk_platform_log;
+  p.panic = mk_platform_panic;
   p.heap_budget = budget;
   p.store = &store;
   memcpy(p.own_prefix, own_prefix, 4);
@@ -637,16 +412,12 @@ static bool start_core(const uint8_t own_prefix[4]) {
 }
 
 void mk_depot_begin(const uint8_t own_prefix[4]) {
-#if defined(ESP32)
   // Entropy before the core draws its first key (meshkeep-spec#228);
-  // on_random also turns it on around every later draw.
-  bootloader_random_enable();
-#endif
+  // mk_platform_random also turns it on around every later draw.
+  mk_platform_entropy_begin();
   mk_heap_init(&heap_fig);
   running = start_core(own_prefix);
-#if defined(ESP32)
-  bootloader_random_disable();
-#endif
+  mk_platform_entropy_end();
   if (!running) {
     char sb[24];
     mk_heap_start(&heap_fig, sb, sizeof sb);
@@ -663,7 +434,7 @@ void mk_depot_begin(const uint8_t own_prefix[4]) {
 
 void mk_depot_loop() {
 #if !defined(ESP32)
-  heap_read();  // the nRF52 minimum is the lowest reading
+  mk_platform_heap_read(&heap_fig);  // the nRF52 minimum is the lowest reading
 #endif
   if (!running) return;
   mk_now n = now_ms();
@@ -788,7 +559,7 @@ bool mk_depot_command(const char *line) {
     Serial.println("  -> usage: meshkeep status");
     return true;
   }
-  heap_read();
+  mk_platform_heap_read(&heap_fig);
   char hb[96];
   mk_heap_format(&heap_fig, hb, sizeof hb);
   char sb[64];
