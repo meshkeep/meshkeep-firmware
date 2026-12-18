@@ -14,7 +14,7 @@ The release workflow reads this file for 40-character commit SHAs and accepts a 
 
 One stock repeater, not two. Every node is on 869.462 MHz, 62.5 kHz, SF 8, CR 4/8, -9 dBm. The companion's rx log is the evidence: it hears everything the other two send. The repeater and the depot are driven and read over their serial CLI.
 
-The bench image has repeat off, so it cannot relay: the checks that need the depot to relay or forward (its relay equals the stock relay, a trace through it) are recorded as not run. To run them, flash the plain `mk_depot_Heltec_v3` and set the bench settings by hand over the CLI before anything else (`set radio 869.462,62.5,8,8`, `set tx -9`, `set repeat on`, reboot): an unmodified image is on the UK channel at full power, and the guard refuses it until it reads the bench settings.
+The bench image repeats, like a real depot, so its relay and trace checks run. Its radio settings are forced to the bench settings at boot and `set repeat`, `set tx` and `tempradio` are refused.
 
 ## Setup
 
@@ -70,13 +70,13 @@ The guard first: every node reports the bench settings (`get radio`, `get tx` on
 | Zero-hop adverts match stock | as for the flood advert, direct route |
 | Repeaters list each other as neighbours | `neighbors` on each shows the other's key |
 | Stock repeater relays the companion's advert and channel text | one hop, its own hash |
-| Depot relay equals stock relay (repeat on only) | same route, type and payload, same path but for the last hash |
+| Depot relay equals stock relay | same route, type and payload, same path but for the last hash |
 | Both repeaters count the companion's packets | `stats-packets` `recv` grows on each |
-| Trace through the stock repeater, and through the depot (repeat on only) | `PUSH_CODE_TRACE_DATA` returns the hash and an SNR |
+| Trace through the stock repeater, and through the depot | `PUSH_CODE_TRACE_DATA` returns the hash and an SNR |
 | Depot announces | after the run puts a sealed record on air (flood, path set to the stock repeater's hash), the companion hears direct `GRP_DATA` that opens under the invite's keys |
 | Stock repeater forwards a depot announcement | the same announcement is heard with its path used up, after the depot sent it along the stock repeater's hash |
 
-The run passes when no step fails. Steps not run are listed on the last line of `notes.txt`; for a release, repeat-off steps not run need the plain-image run above, or an explicit note here.
+The run passes when no step fails. Steps not run are listed on the last line of `notes.txt`; a release run should have none.
 
 ## Not covered
 
