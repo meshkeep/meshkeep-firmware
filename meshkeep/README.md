@@ -17,6 +17,15 @@ pio run -c meshkeep/platformio.ini -e mk_probe_RAK_4631_companion_radio_ble
 
 Each `mk_probe_` env is an upstream env plus the core and a boot probe (`meshkeep/src`): after upstream's `setup()` it creates the node, joins a test channel (companions) or provisions a test depot channel (repeaters), and prints the ABI version, status and heap use on serial. The envs link with `-Wl,--wrap` on `setup`, so no upstream file changes; the build fails if the probe or the core is missing from the image. Probe images are test images: the test channel's secret is public. Release builds pass `-D MESHKEEP_RELEASE=1`, which the probe refuses, and the workflow builds no probe image on tag runs. `rust.py` checks that the toolchain's rustc reports the pinned version. Sizes are in [SIZES.md](SIZES.md).
 
+## Randomness
+
+The core's `random` hook must return cryptographic-quality bytes from its first call: node and depot keys, sender epochs, nonces and journal IDs come from it.
+
+- ESP32: `esp_fill_random`, which is true random only while WiFi or Bluetooth is running or the bootloader entropy source is on. The firmware calls `bootloader_random_enable()` before `mk_init` and brackets each core draw with it when neither radio is on, then `bootloader_random_disable()` after. The bootloader source uses the SAR ADC that battery sense reads, so it cannot stay on for the whole run; on repeater and depot envs, which never start WiFi or Bluetooth, the source is on for every core call and draw.
+- nRF52: the SoftDevice's RNG (`sd_rand_application_vector_get`) while the SoftDevice is enabled, otherwise the `NRF_RNG` peripheral with bias correction (`RNG_CONFIG_DERCEN_Msk`).
+
+The boot probe and the depot use the same rule. The depot also leaves the bootloader source off while its WiFi access point is running.
+
 ## Depot
 
 The depot role (`mk_depot_` envs and their `_bench` images), the store block devices, partition tables and the store self-test are in [depot/README.md](depot/README.md).
