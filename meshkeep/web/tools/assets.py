@@ -33,8 +33,12 @@ ASSETS = ROOT / "meshkeep" / "web" / "assets"
 CORE = ROOT / "meshkeep" / "core"
 CRATE = CORE / "crates" / "meshkeep-wasm"
 TARGET = "wasm32-unknown-unknown"
-# (served name, C array name)
-FILES = [("index.html", "MKWEB_INDEX_GZ"), ("mk.js", "MKWEB_JS_GZ"), ("mk.wasm", "MKWEB_WASM_GZ")]
+# (served name, C array name, URL path, Content-Type)
+FILES = [
+    ("index.html", "MKWEB_INDEX_GZ", "/", "text/html; charset=utf-8"),
+    ("mk.js", "MKWEB_JS_GZ", "/mk.js", "text/javascript"),
+    ("mk.wasm", "MKWEB_WASM_GZ", "/mk.wasm", "application/wasm"),
+]
 
 
 class Failed(Exception):
@@ -90,8 +94,12 @@ def header(gz):
         "#include <stddef.h>",
         "#include <stdint.h>",
         "",
+        '#include "page.h"',
+        "",
+        "#define MKWEB_ASSET_COUNT %d" % len(FILES),
+        "",
     ]
-    for name, array in FILES:
+    for name, array, path, kind in FILES:
         data = gz[name]
         lines.append("static const uint8_t %s[] = {" % array)
         for i in range(0, len(data), 16):
@@ -99,6 +107,10 @@ def header(gz):
         lines.append("};")
         lines.append("static const size_t %s_LEN = %d;" % (array, len(data)))
         lines.append("")
+    lines.append("static const mkpage_asset MKWEB_ASSETS[MKWEB_ASSET_COUNT] = {")
+    for name, array, path, kind in FILES:
+        lines.append('  {"%s", "%s", %s, %s_LEN},' % (path, kind, array, array))
+    lines.append("};")
     return "\n".join(lines)
 
 
@@ -129,7 +141,7 @@ def build(outdir, work=None):
         write_if_changed(outdir / (name + ".gz"), gz[name])
     write_if_changed(outdir / "page_gz.h", header(gz).encode())
     total = sum(len(g) for g in gz.values())
-    print("meshkeep: web page gzipped: " + ", ".join("%s %d B" % (n, len(gz[n])) for n, _ in FILES)
+    print("meshkeep: web page gzipped: " + ", ".join("%s %d B" % (n, len(gz[n])) for n, *_ in FILES)
           + ", total %d B of %d B" % (total, BUDGET), flush=True)
     if total > BUDGET:
         raise Failed("web page is %d B gzipped, over the %d B budget" % (total, BUDGET))
