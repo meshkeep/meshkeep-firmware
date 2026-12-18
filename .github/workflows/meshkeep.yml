@@ -144,9 +144,9 @@ jobs:
         if: startsWith(matrix.env, 'mk_depot_')
         run: python3 meshkeep/build/check_radio.py .pio/build/${{ matrix.env }}/firmware.elf ${{ matrix.bench && 'bench' || 'plain' }}
 
-      # The loop task's stack against the core's deepest CONFIGURE path (meshkeep-spec#296).
+      # The loop task's stack against the core's deepest paths (meshkeep-spec#296).
       - name: Loop stack
-        if: startsWith(matrix.env, 'mk_depot_')
+        if: startsWith(matrix.env, 'mk_depot_') || startsWith(matrix.env, 'mk_probe_')
         run: python3 meshkeep/build/check_stack.py .pio/build/${{ matrix.env }} ${{ matrix.rust }}
 
       - name: Sizes
