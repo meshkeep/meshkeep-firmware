@@ -84,6 +84,11 @@ jobs:
           # The Wio Tracker L1 is nRF52 s140 v7.
           - { base: WioTrackerL1_companion_radio_ble, env: mk_companion_WioTrackerL1_ble, rust: nrf52 }
           - { base: WioTrackerL1_companion_radio_usb, env: mk_companion_WioTrackerL1_usb, rust: nrf52 }
+          # Remaining companion boards (meshkeep-spec#324). The RAK4631 env
+          # is defined but overflows its 696 KB app region by 57,664 bytes
+          # (SIZES.md), so it is left out until it fits without trimming.
+          - { base: LilyGo_T3S3_sx1262_companion_radio_ble, env: mk_companion_LilyGo_T3S3_sx1262_ble, rust: esp32s3 }
+          - { base: t1000e_companion_radio_ble, env: mk_companion_t1000e_ble, rust: nrf52 }
           # Depot firmware (meshkeep/depot) against the repeater it is built on.
           - { base: RAK_4631_repeater, env: mk_depot_RAK_4631, rust: nrf52 }
           - { base: Heltec_v3_repeater, env: mk_depot_Heltec_v3, rust: esp32s3 }

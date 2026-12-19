@@ -1,8 +1,8 @@
 # Compatibility test
 
-Gates every firmware release ([ADR 0007](https://github.com/meshkeep/meshkeep-spec/blob/main/docs/adr/0007-firmware-fork-policy.md), [UPSTREAM.md](UPSTREAM.md) step 5, [RELEASE.md](RELEASE.md)). It shows that our depot build puts nothing different on air from a stock repeater, and that stock nodes carry and accept what it sends. The scenario is `mkhost bench compat` in [meshkeep-core](https://github.com/meshkeep/meshkeep-core) (`crates/meshkeep-host/src/bench/compat.rs`), run on the bench in [bench.md](https://github.com/meshkeep/meshkeep-spec/blob/main/docs/bench.md). The companion build gets its own run when it exists (meshkeep-spec#74).
+Gates every firmware release ([ADR 0007](https://github.com/meshkeep/meshkeep-spec/blob/main/docs/adr/0007-firmware-fork-policy.md), [UPSTREAM.md](UPSTREAM.md) step 5, [RELEASE.md](RELEASE.md)). It shows that our depot build puts nothing different on air from a stock repeater, and that stock nodes carry and accept what it sends. The scenario is `mkhost bench compat` in [meshkeep-core](https://github.com/meshkeep/meshkeep-core) (`crates/meshkeep-host/src/bench/compat.rs`), run on the bench in [bench.md](https://github.com/meshkeep/meshkeep-spec/blob/main/docs/bench.md). The companion build has its own run with `--under-test companion` below (meshkeep-spec#74, S20).
 
-The release workflow reads this file for 40-character commit SHAs and accepts a tag on a recorded commit, or one that differs from it only in this file. Write a SHA only in the record below.
+The release workflow reads the `PASS` lines in the two record tables below. A tag passes a record when it is one of those commits or differs from one only in Markdown files or workflow files. Write a SHA only in a record table.
 
 ## Nodes
 
@@ -85,6 +85,21 @@ The run passes when no step fails. Steps not run are listed on the last line of 
 - The check is on the companion's rx log, so packets over 173 bytes are not seen.
 - Packets of the depot's own protocol other than announcements (replays, requests) are the bench tests' business, not this one's.
 
+## Companion under test
+
+`mkhost bench compat --under-test companion` puts our companion build in the stock companion's place, checks that a stock handshake and contact sync see no Meshkeep frame (`0x50` or `0xD0`), byte-compares ordinary advert, channel message, direct message and trace traffic both ways with a stock companion observer (key, timestamp, signature and name allowed where boards differ), and checks that a Meshkeep flood from our companion is relayed by the stock repeater. Layouts C and D of the [bench plan](https://github.com/meshkeep/meshkeep-spec/blob/main/docs/plans/companion-firmware.md#4-bench-plan):
+
+| Layout | Role in the bench file | Board | Firmware | Host |
+|---|---|---|---|---|
+| C | `mkcompanion` (under test) | Heltec V3 | our companion image for this commit, `mk_companion_Heltec_v3_usb_bench` | radio1 |
+| C | `companion` (observer) | Wio Tracker L1 #1 | stock companion, meshcore-dev `a2921870`, bench settings | radio1 |
+| C | `repeater` | Wio Tracker L1 #2 | stock repeater, meshcore-dev `a2921870`, bench settings, repeat on | radio2 |
+| D | `mkcompanion` (under test) | Wio Tracker L1 #1 | our companion image for this commit, `mk_companion_WioTrackerL1_usb_bench` | radio1 |
+| D | `companion` (observer) | Heltec V3 | stock companion, meshcore-dev `a2921870`, `meshkeep/bench/build-stock-companion.sh Heltec_v3_companion_radio_usb` | radio1 |
+| D | `repeater` | Wio Tracker L1 #2 | stock repeater, meshcore-dev `a2921870`, bench settings, repeat on | radio2 |
+
+The same bench file shape as above names the three roles. Run `mkhost bench compat --under-test companion --bench <file> --invite-file <file>` dry first, then with `--transmit`.
+
 ## Record
 
 One line per run on a release candidate. A run passes only with the verdict `PASS` on the commit shown; the SHA is the firmware commit the depot image was built from.
@@ -92,3 +107,10 @@ One line per run on a release candidate. A run passes only with the verdict `PAS
 | Tested commit | Date | meshkeep-core commit | Stock | Result | Evidence |
 |---|---|---|---|---|---|
 | f4f6e4f4721c0c2958236ccccd4e4248f063dc88 | 2026-12-18 | `bd59c4f` | stock `a2921870` | PASS | [2026-12-18-compat/run2](https://github.com/meshkeep/meshkeep-spec/tree/main/docs/bench-results/2026-12-18-compat/run2) |
+
+## Companion record
+
+One line per companion run on layouts C and D. Only a `PASS` line releases companion images for the commit shown, or for a later commit that differs from it only in Markdown and workflow files.
+
+| Tested commit | Date | meshkeep-core commit | Stock | Result | Evidence |
+|---|---|---|---|---|---|

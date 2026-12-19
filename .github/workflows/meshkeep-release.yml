@@ -18,10 +18,16 @@ permissions:
 env:
   # The tag name (the meshkeep- prefix is stripped when labelling); manual runs use dispatch-<run number>.
   MK_VERSION: ${{ startsWith(github.ref, 'refs/tags/meshkeep-') && github.ref_name || format('dispatch-{0}', github.run_number) }}
+  # Companion release boards named by the owner. Names are the env suffix
+  # after mk_companion_ (Heltec_v3, WioTrackerL1, LilyGo_T3S3_sx1262, t1000e).
+  MESHKEEP_COMPANION_BOARDS: Heltec_v3 WioTrackerL1
 
 jobs:
   gate:
     runs-on: ubuntu-latest
+    outputs:
+      companion: ${{ steps.compat.outputs.companion }}
+      companion_matrix: ${{ steps.matrix.outputs.companion_matrix }}
     steps:
       - uses: actions/checkout@v6
         with:
@@ -31,10 +37,7 @@ jobs:
         run: |
           echo "::error::a manual run off a tag must be a dry run"
           exit 1
-      # meshkeep/COMPAT.md records the commits the compatibility test passed on.
-      # A tag passes when it is one of them or differs from one only in COMPAT.md,
-      # Markdown files or this repository's workflows, none of which reach an image.
-      - name: Annotated tag and compatibility record
+      - name: Annotated tag
         if: startsWith(github.ref, 'refs/tags/')
         run: |
           # checkout can leave the tag pointing at the commit: refetch the tag object.
@@ -43,16 +46,100 @@ jobs:
             echo "::error::$GITHUB_REF_NAME is a lightweight tag: release notes come from an annotated tag"
             exit 1
           fi
-          for rec in $(grep -oE '\b[0-9a-f]{40}\b' meshkeep/COMPAT.md 2>/dev/null | sort -u); do
-            git merge-base --is-ancestor "$rec" "$GITHUB_SHA" 2>/dev/null || continue
+      # meshkeep/COMPAT.md records the commits the compatibility tests passed
+      # on, in the depot section and the companion section. A tag passes a
+      # section when its Result column is PASS for one of those commits, or
+      # differs from one only in COMPAT.md, Markdown files or this
+      # repository's workflows, none of which reach an image. Depot/stock
+      # images need the depot record; companion images need the companion
+      # record as well. Any tag ref that is not a dry run is gated, whichever
+      # event started the run.
+      - name: Compatibility records
+        id: compat
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          DRY_RUN: ${{ inputs.dry_run }}
+        run: |
+          section_shas() {
+            awk -v heading="$1" '
+              function trim(s) { gsub(/^[ \t]+|[ \t]+$/, "", s); return s }
+              $0 == heading { inside = 1; next }
+              /^## / { inside = 0 }
+              inside {
+                n = split($0, cols, "|")
+                if (n >= 7 && trim(cols[6]) == "PASS") {
+                  sha = trim(cols[2])
+                  if (sha ~ /^[0-9a-f]{40}$/) print sha
+                }
+              }
+            ' meshkeep/COMPAT.md | sort -u
+          }
+          matches_record() {
+            rec="$1"
+            git merge-base --is-ancestor "$rec" "$GITHUB_SHA" 2>/dev/null || return 1
             others=$(git diff --name-only "$rec" "$GITHUB_SHA" | grep -vE '\.md$|^\.github/workflows/' || true)
-            if [ -z "$others" ]; then
-              echo "compatibility test recorded for $rec"
-              exit 0
+            [ -z "$others" ]
+          }
+          find_match() {
+            for rec in $(section_shas "$1"); do
+              echo "$1 candidate $rec" >&2
+              if matches_record "$rec"; then
+                echo "$rec"
+                return 0
+              fi
+            done
+            return 1
+          }
+          depot=$(find_match "## Record" || true)
+          companion=$(find_match "## Companion record" || true)
+          echo "depot compatibility record: ${depot:-none}"
+          echo "companion compatibility record: ${companion:-none}"
+          is_tag=0
+          case "$GITHUB_REF" in refs/tags/*) is_tag=1 ;; esac
+          dry_run=0
+          if [ "$EVENT_NAME" = "workflow_dispatch" ] && [ "$DRY_RUN" = "true" ]; then dry_run=1; fi
+          if [ "$is_tag" = 1 ]; then
+            # Every run on a tag ref, dry or not, is gated on the records.
+            if [ -z "$depot" ]; then
+              echo "::error::no compatibility record in meshkeep/COMPAT.md matches this tag (only Markdown and workflow files may change since the tested commit)"
+              exit 1
             fi
-          done
-          echo "::error::no compatibility record in meshkeep/COMPAT.md matches this tag (only Markdown and workflow files may change since the tested commit)"
-          exit 1
+            echo "depot gate: release record $depot"
+            if [ -n "$companion" ]; then
+              echo "companion gate: release record $companion"
+              echo "companion=true" >> "$GITHUB_OUTPUT"
+            else
+              echo "companion gate: no passing companion record for this tag; companion images skipped"
+              echo "companion=false" >> "$GITHUB_OUTPUT"
+            fi
+          elif [ "$dry_run" = 1 ]; then
+            # Dry run off a tag: run the same record matching for the log,
+            # then build the whole release set for packaging.
+            echo "dry run gate: depot match ${depot:-none}, companion match ${companion:-none}; packaging companion images"
+            echo "companion=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "::error::not on a tag and not a dry run"
+            exit 1
+          fi
+      - name: Companion image matrix
+        id: matrix
+        run: |
+          python3 - <<'PY' >> "$GITHUB_OUTPUT"
+          import json
+          import os
+
+          boards = set(os.environ.get("MESHKEEP_COMPANION_BOARDS", "Heltec_v3 WioTrackerL1").split())
+          rows = [
+              {"env": "mk_companion_Heltec_v3_ble", "platform": "esp32", "rust": "esp32s3", "board": "Heltec_v3"},
+              {"env": "mk_companion_Heltec_v3_usb", "platform": "esp32", "rust": "esp32s3", "board": "Heltec_v3"},
+              {"env": "mk_companion_WioTrackerL1_ble", "platform": "nrf52", "rust": "nrf52", "board": "WioTrackerL1"},
+              {"env": "mk_companion_WioTrackerL1_usb", "platform": "nrf52", "rust": "nrf52", "board": "WioTrackerL1"},
+              {"env": "mk_companion_LilyGo_T3S3_sx1262_ble", "platform": "esp32", "rust": "esp32s3", "board": "LilyGo_T3S3_sx1262"},
+              {"env": "mk_companion_t1000e_ble", "platform": "nrf52", "rust": "nrf52", "board": "t1000e"},
+          ]
+          selected = [r for r in rows if r["board"] in boards]
+          print("companion_matrix=" + json.dumps({"include": selected}))
+          PY
 
   build:
     needs: gate
@@ -115,6 +202,53 @@ jobs:
           name: image-${{ matrix.env }}
           path: out
 
+  # Companion firmware, only for the owner-named boards and only when the tag
+  # has a passing companion compatibility record (or a manual dry run).
+  build-companion:
+    needs: gate
+    if: ${{ needs.gate.outputs.companion == 'true' }}
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.gate.outputs.companion_matrix) }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          submodules: true
+
+      - uses: ./.github/actions/setup-build-environment
+
+      - if: matrix.rust == 'nrf52'
+        uses: dtolnay/rust-toolchain@1.93.1
+        with:
+          targets: thumbv7em-none-eabihf
+
+      # Espressif's Rust fork: there is no 1.93.1 build, 1.93.0.0 is the nearest.
+      - if: matrix.rust == 'esp32s3'
+        uses: esp-rs/xtensa-toolchain@v1.6
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        with:
+          default: false
+          buildtargets: esp32s3
+          ldproxy: false
+          version: 1.93.0.0
+
+      - uses: actions/cache@v5
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+          key: ${{ runner.os }}-cargo-${{ matrix.rust || 'none' }}-${{ hashFiles('meshkeep/core/Cargo.lock') }}
+
+      - name: Build and package
+        run: meshkeep/build/release.sh build ${{ matrix.env }} ${{ matrix.platform }} "${MK_VERSION#meshkeep-}" out
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: image-${{ matrix.env }}
+          path: out
+
   rust-notices:
     needs: gate
     runs-on: ubuntu-latest
@@ -143,7 +277,8 @@ jobs:
           path: rust-notices.txt
 
   bundle:
-    needs: [build, rust-notices]
+    needs: [gate, build, rust-notices, build-companion]
+    if: ${{ always() && needs.gate.result == 'success' && needs.build.result == 'success' && needs['rust-notices'].result == 'success' && (needs['build-companion'].result == 'success' || needs['build-companion'].result == 'skipped') }}
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -169,8 +304,9 @@ jobs:
           path: dist
 
       # Pre-release until the images are tested on hardware. Notes come from the annotated tag message.
+      # A manual dry run on a tag must never publish, and bundle only runs after gate passed.
       - name: Publish pre-release
-        if: ${{ startsWith(github.ref, 'refs/tags/') }}
+        if: ${{ startsWith(github.ref, 'refs/tags/') && !(github.event_name == 'workflow_dispatch' && inputs.dry_run) }}
         env:
           GH_TOKEN: ${{ github.token }}
         run: gh release create "$GITHUB_REF_NAME" dist/* --verify-tag --prerelease --notes-from-tag --title "$GITHUB_REF_NAME"

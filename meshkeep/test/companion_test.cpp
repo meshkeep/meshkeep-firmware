@@ -263,6 +263,90 @@ static void test_clock_rtc_counts() {
   CHECK(mk_clock_rtc_counts(1, 0, 0) == 1);
 }
 
+static void test_panic_guard() {
+  // Plain power cycles and USB resets are not panics: boot leaves the count
+  // untouched and never trips it, however many short sessions there are.
+  uint8_t stored = 0;
+  for (int cycle = 0; cycle < 20; cycle++) {
+    CHECK(!mk_panic_guard_boot(&stored, 0));
+  }
+  CHECK(stored == 0);
+
+  // Three panics in a row trip it. The panic hook stores the incremented
+  // count each time; the next boot sees 3 and moves /mk aside.
+  for (int panic = 1; panic <= 3; panic++) {
+    stored = mk_panic_guard_panic(stored, 1000);
+    CHECK(stored == panic);
+  }
+  CHECK(mk_panic_guard_boot(&stored, 0));
+  CHECK(!mk_panic_guard_trip(2));
+
+  // A reset reason of panic or watchdog also counts one panic at boot.
+  uint8_t reset_stored = 0;
+  CHECK(!mk_panic_guard_boot(&reset_stored, 1) && reset_stored == 1);
+  CHECK(!mk_panic_guard_boot(&reset_stored, 1) && reset_stored == 2);
+  CHECK(mk_panic_guard_boot(&reset_stored, 1) && reset_stored == 3);
+
+  // nRF52 captured RESETREAS values from before the core clears the
+  // register: watchdog (DOG, bit 1) and lockup (bit 3) count; a normal soft
+  // reset (SREQ, bit 2), pin reset (bit 0) or power-on (0) do not.
+  CHECK(!mk_panic_guard_nrf_reset(0));
+  CHECK(!mk_panic_guard_nrf_reset(1u << 0));
+  CHECK(!mk_panic_guard_nrf_reset(1u << 2));
+  CHECK(mk_panic_guard_nrf_reset(1u << 1));
+  CHECK(mk_panic_guard_nrf_reset(1u << 3));
+  uint8_t captured = 0;
+  CHECK(!mk_panic_guard_boot(&captured, mk_panic_guard_nrf_reset(1u << 2)) && captured == 0);
+  CHECK(!mk_panic_guard_boot(&captured, mk_panic_guard_nrf_reset(1u << 1)) && captured == 1);
+  CHECK(!mk_panic_guard_boot(&captured, mk_panic_guard_nrf_reset(1u << 3)) && captured == 2);
+  CHECK(mk_panic_guard_boot(&captured, mk_panic_guard_nrf_reset(1u << 1)) && captured == 3);
+
+  // The count saturates instead of wrapping.
+  CHECK(mk_panic_guard_panic(255, 0) == 255);
+
+  // A 10 minute run clears the counter, and a panic after it does not count.
+  CHECK(!mk_panic_guard_clear(MK_PANIC_RUN_MS - 1));
+  CHECK(mk_panic_guard_clear(MK_PANIC_RUN_MS));
+  CHECK(!mk_panic_guard_clear(0));
+  CHECK(mk_panic_guard_panic(2, MK_PANIC_RUN_MS - 1) == 3);
+  CHECK(mk_panic_guard_panic(2, MK_PANIC_RUN_MS) == 0);
+}
+
+static void test_storage_fault_reply() {
+  // HELLO faults is frame byte 30, STATUS faults frame byte 43.
+  uint8_t hello[44];
+  memset(hello, 0, sizeof hello);
+  hello[0] = 0x50;
+  hello[1] = 0x01;
+  hello[3] = 0;
+  hello[30] = 2;
+  CHECK(mk_companion_mark_storage_fault(hello, sizeof hello) == 1);
+  CHECK(hello[30] == 3);
+  // Short or failed frames are not touched.
+  uint8_t short_hello[30];
+  memset(short_hello, 0, sizeof short_hello);
+  short_hello[0] = 0x50;
+  short_hello[1] = 0x01;
+  CHECK(mk_companion_mark_storage_fault(short_hello, sizeof short_hello) == 0);
+
+  uint8_t status[44];
+  memset(status, 0, sizeof status);
+  status[0] = 0x50;
+  status[1] = 0x02;
+  status[43] = 2;
+  CHECK(mk_companion_mark_storage_fault(status, sizeof status) == 1);
+  CHECK(status[43] == 3);
+  status[3] = 4;  // BAD_FRAME, not OK
+  status[43] = 0;
+  CHECK(mk_companion_mark_storage_fault(status, sizeof status) == 0);
+  CHECK(status[43] == 0);
+  uint8_t other[44];
+  memset(other, 0, sizeof other);
+  other[0] = 0x50;
+  other[1] = 0x06;
+  CHECK(mk_companion_mark_storage_fault(other, sizeof other) == 0);
+}
+
 static void test_journal_space() {
   const uint32_t need = 65536;
   // Empty journal: the raw free space must hold the whole journal.
@@ -300,6 +384,8 @@ int main() {
   test_disconnect_ends_only_that_link();
   test_hold_and_take();
   test_clock_rtc_counts();
+  test_panic_guard();
+  test_storage_fault_reply();
   test_journal_space();
   test_clock_forward();
   if (failures) {

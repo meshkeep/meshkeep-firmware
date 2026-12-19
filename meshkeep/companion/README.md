@@ -17,3 +17,11 @@ Glue logic for the companion firmware that needs no Arduino or radio, so it runs
 ## Transmit priority
 
 `meshkeep/depot/glue.cpp` `mk_tx_priority` sends `MK_TX_MEMBER` at priority 1, the priority upstream's `Mesh::sendFlood` gives a companion's own channel message, while depot classes keep 0xF0 plus their class ([core interface, how the fork uses it](https://github.com/meshkeep/meshkeep-spec/blob/main/docs/core-interface.md#how-the-fork-uses-it)).
+
+## Records and journal
+
+Records and journal files live under `/mk`: SPIFFS on ESP32, the QSPI flash filesystem on the Wio Tracker L1, and upstream's ExtraFS on the RAK4631 and T1000-E. The record table holds 96 entries (D9: 86 files for two channels). The journal is 64 KB on ESP32-S3, 32 KB with QSPI flash and 16 KB on ExtraFS boards. `mk_companion_journal_space_ok` counts the current journal files as available beside the filesystem's free bytes, so a full journal does not switch the core off. Sizes and the per-board storage budget are in [SIZES.md](../SIZES.md).
+
+## Panic guard
+
+`companion.cpp` keeps the boot counter `/mk/boot` and the counter logic is in `companion.h`, host-tested by `meshkeep/test/companion_test.cpp`. A companion-only `plat.panic` hook increments the counter before rebooting; on boot a reset reason of panic or watchdog (ESP32 `ESP_RST_PANIC`, `ESP_RST_INT_WDT`, `ESP_RST_TASK_WDT`, `ESP_RST_WDT`; nRF52 `RESETREAS` lockup or watchdog, read from `readResetReason()`, the value the Adafruit core captured before it cleared the register) counts once. A plain boot, power cycle or USB reset never increments it. When three panics are stored in a row the next boot moves `/mk` to `/mk.bad`, starts without records and sets the storage fault; a core run of 10 minutes clears the counter. If the move fails, the core refuses to start rather than mixing old and new records. The firmware marks bit 0 of the storage fault in OK `HELLO` and `STATUS` replies while the fault is set, so the app sees it without new settings. This is the panic loop guard of [core interface, how the fork uses it](https://github.com/meshkeep/meshkeep-spec/blob/main/docs/core-interface.md#how-the-fork-uses-it).

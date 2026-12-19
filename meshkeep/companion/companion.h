@@ -21,6 +21,70 @@ static inline bool mk_companion_journal_space_ok(uint32_t fs_free, uint32_t jour
   return (uint64_t)fs_free + journal0 + journal1 >= (uint64_t)need;
 }
 
+// Panic loop guard (core interface, how the fork uses it): a boot counter
+// file under /mk counts panics before the core has run 10 minutes. A panic
+// hook stores the incremented count; a reset reason of panic or watchdog
+// counts once at the next boot. A plain boot does not increment it, so a
+// normal power cycle or USB reset never trips the guard. When three panics
+// are stored in a row the next boot moves /mk aside to /mk.bad, starts
+// without records and shows the storage fault. A 10 minute core run clears
+// the counter.
+#define MK_PANIC_LIMIT 3
+#define MK_PANIC_RUN_MS (10ULL * 60ULL * 1000ULL)
+
+// Stored count (three panics in a row) trips the next boot.
+static inline int mk_panic_guard_trip(uint8_t stored) {
+  return stored >= MK_PANIC_LIMIT;
+}
+
+// True once the core has run for 10 minutes since it started.
+static inline int mk_panic_guard_clear(uint64_t core_run_ms) {
+  return core_run_ms >= MK_PANIC_RUN_MS;
+}
+
+// The count stored by a panic, saturating at 255. A panic after a 10 minute
+// run clears the count instead of adding to it.
+static inline uint8_t mk_panic_guard_panic(uint8_t stored, uint64_t core_run_ms) {
+  if (mk_panic_guard_clear(core_run_ms)) return 0;
+  return stored < 255 ? (uint8_t)(stored + 1) : 255;
+}
+
+// One boot from the stored count. `reset_was_panic` is 1 when the reset
+// reason was a panic or watchdog. Returns 1 to move /mk aside. A plain boot
+// (reset_was_panic 0) leaves the count untouched.
+static inline int mk_panic_guard_boot(uint8_t *stored, int reset_was_panic) {
+  if (reset_was_panic) *stored = mk_panic_guard_panic(*stored, 0);
+  return mk_panic_guard_trip(*stored);
+}
+
+// nRF52 POWER->RESETREAS capture bits: watchdog (DOG, bit 1) and CPU lockup
+// (LOCKUP, bit 3). The Adafruit core captures the register before it clears
+// it in init(); companion.cpp passes that captured value here.
+#define MK_PANIC_NRF_RESET_DOG (1u << 1)
+#define MK_PANIC_NRF_RESET_LOCKUP (1u << 3)
+
+static inline int mk_panic_guard_nrf_reset(uint32_t captured) {
+  return (captured & (MK_PANIC_NRF_RESET_DOG | MK_PANIC_NRF_RESET_LOCKUP)) != 0;
+}
+
+// Marks bit 0 (storage fault) in an OK HELLO or STATUS response from the
+// companion sub-protocol server when the firmware holds a storage fault. A
+// response frame is 0x50, op, tag, status, body; HELLO's faults byte is at
+// frame offset 30 and STATUS's at 43 (companion protocol, HELLO and STATUS).
+// Returns 1 if the fault byte was marked, else 0.
+static inline int mk_companion_mark_storage_fault(uint8_t *frame, size_t len) {
+  if (frame == NULL || len < 4 || frame[0] != 0x50 || frame[3] != 0) return 0;
+  if (frame[1] == 0x01 && len >= 31) {
+    frame[30] |= 1;
+    return 1;
+  }
+  if (frame[1] == 0x02 && len >= 44) {
+    frame[43] |= 1;
+    return 1;
+  }
+  return 0;
+}
+
 // Wiring before mk_companion_begin: the RTC wrapper for the core's clock
 // and the serial taps for mk_proto_poll's replies and pushes.
 void mk_companion_set_rtc(MkRtc *rtc);
