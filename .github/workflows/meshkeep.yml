@@ -85,7 +85,7 @@ jobs:
           - { base: WioTrackerL1_companion_radio_ble, env: mk_companion_WioTrackerL1_ble, rust: nrf52 }
           - { base: WioTrackerL1_companion_radio_usb, env: mk_companion_WioTrackerL1_usb, rust: nrf52 }
           # Remaining companion boards (meshkeep-spec#324). The RAK4631 env
-          # is defined but overflows its 696 KB app region by 57,744 bytes
+          # is defined but overflows its 696 KB app region by 57,664 bytes
           # (SIZES.md), so it is left out until it fits without trimming.
           - { base: LilyGo_T3S3_sx1262_companion_radio_ble, env: mk_companion_LilyGo_T3S3_sx1262_ble, rust: esp32s3 }
           - { base: t1000e_companion_radio_ble, env: mk_companion_t1000e_ble, rust: nrf52 }
