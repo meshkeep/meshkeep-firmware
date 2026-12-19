@@ -263,6 +263,29 @@ static void test_clock_rtc_counts() {
   CHECK(mk_clock_rtc_counts(1, 0, 0) == 1);
 }
 
+static void test_panic_guard() {
+  // Each short boot stores the incremented count. Three short boots in a
+  // row store 1, 2 and 3; the next boot trips the guard.
+  uint8_t stored = 0;
+  for (int boot = 1; boot <= 3; boot++) {
+    CHECK(!mk_panic_guard_trip(stored));
+    stored = mk_panic_guard_next(stored);
+    CHECK(stored == boot);
+  }
+  // Three in a row trips it.
+  CHECK(mk_panic_guard_trip(stored));
+  CHECK(!mk_panic_guard_trip(2));
+  // A boot that starts over after the move stores 1 again.
+  stored = mk_panic_guard_next(0);
+  CHECK(stored == 1 && !mk_panic_guard_trip(stored));
+  // The count saturates instead of wrapping.
+  CHECK(mk_panic_guard_next(255) == 255);
+  // A 10 minute run clears the counter.
+  CHECK(!mk_panic_guard_clear(MK_PANIC_RUN_MS - 1));
+  CHECK(mk_panic_guard_clear(MK_PANIC_RUN_MS));
+  CHECK(!mk_panic_guard_clear(0));
+}
+
 static void test_journal_space() {
   const uint32_t need = 65536;
   // Empty journal: the raw free space must hold the whole journal.
@@ -300,6 +323,7 @@ int main() {
   test_disconnect_ends_only_that_link();
   test_hold_and_take();
   test_clock_rtc_counts();
+  test_panic_guard();
   test_journal_space();
   test_clock_forward();
   if (failures) {

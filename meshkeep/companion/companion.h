@@ -21,6 +21,30 @@ static inline bool mk_companion_journal_space_ok(uint32_t fs_free, uint32_t jour
   return (uint64_t)fs_free + journal0 + journal1 >= (uint64_t)need;
 }
 
+// Panic loop guard (core interface, how the fork uses it): a boot counter
+// file under /mk counts boots that end before the core has run 10 minutes.
+// Each boot stores the next count; when three short boots are stored in a
+// row the next boot moves /mk aside to /mk.bad, starts without records and
+// sets the storage fault. A 10 minute run clears the counter.
+#define MK_PANIC_LIMIT 3
+#define MK_PANIC_RUN_MS (10ULL * 60ULL * 1000ULL)
+
+// Stored count (three short boots in a row) trips the next boot.
+static inline int mk_panic_guard_trip(uint8_t stored) {
+  return stored >= MK_PANIC_LIMIT;
+}
+
+// The count stored for the current boot: the previous stored count plus one,
+// saturating at 255.
+static inline uint8_t mk_panic_guard_next(uint8_t stored) {
+  return stored < 255 ? (uint8_t)(stored + 1) : 255;
+}
+
+// True once the core has run for 10 minutes since it started.
+static inline int mk_panic_guard_clear(uint64_t core_run_ms) {
+  return core_run_ms >= MK_PANIC_RUN_MS;
+}
+
 // Wiring before mk_companion_begin: the RTC wrapper for the core's clock
 // and the serial taps for mk_proto_poll's replies and pushes.
 void mk_companion_set_rtc(MkRtc *rtc);

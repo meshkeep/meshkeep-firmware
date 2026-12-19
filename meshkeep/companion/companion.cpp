@@ -68,6 +68,8 @@ static uint8_t out_buf[MK_RECORD_MAX];
 static mk_journal_ops journal_ops;
 static mk_platform plat;
 static MkRtc *rtc_wrap;
+static uint64_t core_start_ms;
+static bool boot_counter_cleared;
 
 // ---- Filesystem (records and journal under /mk) ----
 
@@ -133,6 +135,50 @@ static size_t fs_free_bytes() {
   size_t total = SPIFFS.totalBytes();
   size_t used = SPIFFS.usedBytes();
   return total > used ? total - used : 0;
+}
+static void fs_norm_path(const char *in, char *out, size_t cap) {
+  while (*in == '/') in++;
+  snprintf(out, cap, "/%s", in);
+}
+static bool fs_first_under(const char *prefix, char *out, size_t cap) {
+  fs::File root = SPIFFS.open("/");
+  if (!root) return false;
+  bool found = false;
+  for (fs::File f = root.openNextFile(); f; f = root.openNextFile()) {
+    const char *p = f.path();
+    bool match = false;
+    if (p != NULL) {
+      char path[48];
+      fs_norm_path(p, path, sizeof path);
+      if (strncmp(path, prefix, strlen(prefix)) == 0) {
+        snprintf(out, cap, "%s", path);
+        match = true;
+      }
+    }
+    f.close();
+    if (match) {
+      found = true;
+      break;
+    }
+  }
+  root.close();
+  return found;
+}
+static bool fs_move_mk_aside() {
+  for (;;) {
+    char path[48];
+    if (!fs_first_under("/mk.bad/", path, sizeof path)) break;
+    if (!SPIFFS.remove(path)) return false;
+  }
+  for (;;) {
+    char path[48];
+    if (!fs_first_under("/mk/", path, sizeof path)) break;
+    char to[48];
+    snprintf(to, sizeof to, "/mk.bad/%s", path + 4);
+    if (SPIFFS.exists(to) && !SPIFFS.remove(to)) return false;
+    if (!SPIFFS.rename(path, to)) return false;
+  }
+  return true;
 }
 #else
 #if defined(QSPIFLASH)
@@ -215,7 +261,84 @@ static size_t fs_free_bytes() {
   if (cfg == NULL || cfg->block_count <= used) return 0;
   return (size_t)(cfg->block_count - used) * (size_t)cfg->block_size;
 }
+static bool fs_dir_first(const char *dir, char *name, size_t cap, bool *is_dir) {
+  File d = MK_FS.open(dir, FILE_O_READ);
+  if (!d) return false;
+  bool found = false;
+  File f = d.openNextFile();
+  if (f) {
+    snprintf(name, cap, "%s", f.name());
+    if (is_dir != NULL) *is_dir = f.isDirectory();
+    found = true;
+    f.close();
+  }
+  d.close();
+  return found;
+}
+static bool fs_remove_tree(const char *dir) {
+  for (;;) {
+    char name[48];
+    bool is_dir = false;
+    if (!fs_dir_first(dir, name, sizeof name, &is_dir)) break;
+    char path[64];
+    snprintf(path, sizeof path, "%s/%s", dir, name);
+    if (is_dir) {
+      if (!fs_remove_tree(path)) return false;
+    } else if (!MK_FS.remove(path)) {
+      return false;
+    }
+  }
+  return MK_FS.rmdir(dir);
+}
+static bool fs_move_mk_aside() {
+  if (MK_FS.exists("/mk.bad")) {
+    if (!fs_remove_tree("/mk.bad")) return false;
+  }
+  if (!MK_FS.exists("/mk")) return true;
+  if (!MK_FS.mkdir("/mk.bad")) return false;
+  for (;;) {
+    char name[48];
+    bool is_dir = false;
+    if (!fs_dir_first("/mk", name, sizeof name, &is_dir)) break;
+    if (is_dir) return false;
+    char from[64], to[64];
+    snprintf(from, sizeof from, "/mk/%s", name);
+    snprintf(to, sizeof to, "/mk.bad/%s", name);
+    if (!MK_FS.rename(from, to)) return false;
+  }
+  if (!MK_FS.rmdir("/mk")) return false;
+  return MK_FS.mkdir("/mk") || MK_FS.exists("/mk");
+}
 #endif
+
+// ---- Panic loop guard ----
+
+static const char *BOOT_COUNT_PATH = "/mk/boot";
+static bool storage_fault;
+
+static bool panic_guard_boot() {
+  uint8_t stored = 0;
+  uint8_t buf[1];
+  size_t n = 0;
+  if (fs_read(BOOT_COUNT_PATH, buf, sizeof buf, &n) && n == 1) stored = buf[0];
+  bool trip = mk_panic_guard_trip(stored) != 0;
+  uint8_t next;
+  if (trip) {
+    if (fs_move_mk_aside()) {
+      Serial.println("meshkeep: panic guard moved /mk to /mk.bad");
+    } else {
+      Serial.println("meshkeep: panic guard could not move /mk to /mk.bad");
+    }
+    storage_fault = true;
+    next = mk_panic_guard_next(0);
+  } else {
+    next = mk_panic_guard_next(stored);
+  }
+  if (!fs_write(BOOT_COUNT_PATH, &next, 1)) {
+    Serial.println("meshkeep: boot counter not written");
+  }
+  return trip;
+}
 
 static bool rfs_begin(void *) {
   return fs_begin();
@@ -380,11 +503,16 @@ static bool restore_record(void *ctx, const uint8_t key[MK_KEY_LEN], const uint8
 }
 
 static bool start_core(const uint8_t own_prefix[4]) {
+  if (!fs_begin()) {
+    set_reason("record filesystem did not mount");
+    return false;
+  }
+  bool records_aside = panic_guard_boot();
   if (!mk_records_begin(&rec_fs)) {
     set_reason("record filesystem did not mount");
     return false;
   }
-  mk_records_load();
+  if (!records_aside) mk_records_load();
   fs_free_at_start = fs_free_bytes();
   int32_t j0 = journal_len(NULL, 0);
   int32_t j1 = journal_len(NULL, 1);
@@ -432,14 +560,17 @@ static bool start_core(const uint8_t own_prefix[4]) {
     return false;
   }
   restore_ctx rc = {0, false, 0, MK_OK};
-  mk_records_each(restore_record, &rc);
-  if (rc.failed) {
-    set_reason("record class %u not restored (%ld)", (unsigned)rc.bad_class, (long)rc.bad_r);
-    core = NULL;
-    mk_platform_entropy_end();
-    return false;
+  if (!records_aside) {
+    mk_records_each(restore_record, &rc);
+    if (rc.failed) {
+      set_reason("record class %u not restored (%ld)", (unsigned)rc.bad_class, (long)rc.bad_r);
+      core = NULL;
+      mk_platform_entropy_end();
+      return false;
+    }
   }
-  r = mk_start(core, now_ms());
+  mk_now start_now = now_ms();
+  r = mk_start(core, start_now);
   mk_platform_entropy_end();
   if (r != MK_OK) {
     if (r == MK_ERR_VERSION) {
@@ -451,6 +582,8 @@ static bool start_core(const uint8_t own_prefix[4]) {
     return false;
   }
   restored_count = rc.count;
+  core_start_ms = start_now.mono_ms;
+  boot_counter_cleared = false;
   return true;
 }
 
@@ -477,6 +610,7 @@ void mk_companion_begin(const uint8_t own_prefix[4]) {
     return;
   }
   drain_outputs();
+  if (storage_fault) Serial.println("meshkeep: storage fault");
   Serial.printf("meshkeep: heap free %lu, largest %lu, reserve %lu, budget %lu\r\n",
                 (unsigned long)free_heap, (unsigned long)largest, (unsigned long)MESHKEEP_HEAP_RESERVE,
                 (unsigned long)heap_budget);
@@ -526,6 +660,15 @@ void mk_companion_loop() {
     if (next != 0) rtc_wrap->setCurrentTime(next);  // forwards only
   }
   mk_now n = now_ms();
+  if (!boot_counter_cleared && n.mono_ms >= core_start_ms &&
+      mk_panic_guard_clear(n.mono_ms - core_start_ms)) {
+    bool ok = fs_remove(BOOT_COUNT_PATH);
+    if (!ok) {
+      uint8_t zero = 0;
+      ok = fs_write(BOOT_COUNT_PATH, &zero, 1);
+    }
+    if (ok) boot_counter_cleared = true;
+  }
   if (mk_next_deadline(core) <= n.mono_ms) mk_tick(core, n);
   drain_outputs();
   drain_proto();

@@ -21,12 +21,27 @@ What the Meshkeep core adds to each board's image, from the `core` job of the `m
 
 `mk_base_LilyGo_T3S3_sx1262_companion_radio_wifi` is upstream code only: the T3-S3 companion with the WiFi interface, built as upstream's `Heltec_v3_companion_radio_wifi` is, on the 4 MB table. Upstream has no such env. Upstream's WiFi companions replace BLE rather than add to it, which is why they are smaller than the BLE ones.
 
+## Companion storage
+
+D9 puts the records and event journal under `/mk` on the board's filesystem, with a 96-entry record table and a journal of 64 KB on ESP32-S3, 32 KB with QSPI flash and 16 KB on ExtraFS boards. Upstream's worst case on the same filesystem is 350 contacts (152 bytes each, 53,200), 40 channels (68 bytes each, 2,720) and 100 cached adverts (180 bytes each, 18,000 on nRF52; ESP32 keeps one SPIFFS file each, counted at the same 180 bytes), 73,920 bytes in all. At first boot upstream has not yet filled that worst case: on nRF52 it preallocates only `/adv_blobs` (18,000 bytes), so ExtraFS starts with 82.4 KB free. The record table worst case is 96 files of 1024 + 31 bytes each (101,280 bytes); one more slot of 1055 bytes exists briefly while a record is written. Journal sizes are the D9 totals for the two files.
+
+| Board | Filesystem used | Filesystem size | Upstream worst case | Free bytes upstream leaves | Record table (96 entries) | Journal (D9) | What is left |
+|---|---|---|---|---|---|---|---|
+| Heltec V3 | SPIFFS (8 MB table, 0xF0000) | 960.0 KiB (983,040 B) | 72.2 KiB (73,920 B) | 887.8 KiB (909,120 B) | 98.9 KiB (101,280 B) | 64.0 KiB (65,536 B) | 724.9 KiB (742,304 B) |
+| LilyGo T3-S3 | SPIFFS (4 MB table, 0xF0000) | 960.0 KiB (983,040 B) | 72.2 KiB (73,920 B) | 887.8 KiB (909,120 B) | 98.9 KiB (101,280 B) | 64.0 KiB (65,536 B) | 724.9 KiB (742,304 B) |
+| Wio Tracker L1 | QSPI LittleFS (2 MB chip) | 2,048.0 KiB (2,097,152 B) | 72.2 KiB (73,920 B) | 1,975.8 KiB (2,023,232 B) | 98.9 KiB (101,280 B) | 32.0 KiB (32,768 B) | 1,844.9 KiB (1,889,184 B) |
+| RAK4631 | ExtraFS (0xD4000, 0x19000) | 100.0 KiB (102,400 B) | 72.2 KiB (73,920 B) | 27.8 KiB (28,480 B) | 98.9 KiB (101,280 B) | 16.0 KiB (16,384 B) | -87.1 KiB (-89,184 B) |
+| T1000-E | ExtraFS (0xD4000, 0x19000) | 100.0 KiB (102,400 B) | 72.2 KiB (73,920 B) | 27.8 KiB (28,480 B) | 98.9 KiB (101,280 B) | 16.0 KiB (16,384 B) | -87.1 KiB (-89,184 B) |
+
+Raw sizes: filesystem metadata (SPIFFS pages, LittleFS blocks and directory entries) and the small prefs and identity files on SPIFFS are not counted, so usable free space is a little lower. The ExtraFS rows are provisional until such a board can be tested (D9): with both channels' records at their maximum and upstream's contacts and channels full they do not fit, and even at first boot the worst-case record table and journal leave -32.5 KiB. Running with the firmware's free-space check still works because it only requires the journal's space, not the record table's worst case.
+
 ## What fits
 
 - **ESP32-S3.** The core adds about 199 KB. The T3-S3 does not fit upstream's `default.csv`: its BLE companion is 1192 KB of a 1280 KB slot, and 1390 KB with the core. On the Meshkeep 4 MB table (one 2.94 MB slot) the WiFi companion with the core is 1219 KB. Adding the web page budget (256 KB) and RaptorQ (about 164 KB on ESP32-S3 in the meshkeep-spec#34 spike, which includes HAL code) gives about 1.6 MB, leaving about 1.3 MB of the slot. **The LilyGo T3-S3 fits**, on the 4 MB table only.
 - **nRF52840, repeater bases.** Both fit with room: 163 KB (RAK4631) and 325 KB (T1000-E) of flash free after the core.
 - **nRF52840, RAK4631 companion.** Fits with 29.6 KB of flash free: little room for anything else. RaptorQ (about 140 KB of flash on thumbv7em in the #34 spike) does not fit; it is short by about 110 KB. This matches the design, which leaves RaptorQ off the nRF52840 in version 1. Options if it is wanted later: drop RaptorQ's 64 KB GF(256) multiply table for a log/exp table pair (smaller, slower), move it to a depot-only build, or trim the upstream companion (the RAK env carries sensor and GPS code the T1000-E's does not).
 - **nRF52840, T1000-E companion.** 197 KB of flash free after the core, so RaptorQ's flash would fit; its RAM would not be settled until the bench measures free heap with BLE active (K = 4 decode peaks at about 40 KB on a 32-bit host).
+- **nRF52840, RAK4631 companion (S17).** The companion image does not fit the 696.0 KB application region on ExtraFS: the link overflows it by 57,152 bytes (55.8 KB; 751.8 KB needed). `mk_companion_RAK_4631_ble` is defined in `meshkeep/platformio.ini` but left out of the CI matrix rather than trimming anything.
 
 ## Not covered here
 

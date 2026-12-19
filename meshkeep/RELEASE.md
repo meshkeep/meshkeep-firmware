@@ -8,16 +8,19 @@ Upstream's `RELEASE.md` covers upstream's tags, which are disabled here. Meshkee
 2. Write the release notes as the message of an annotated tag on that commit: `git tag -a meshkeep-vX.Y.Z-upstream-A.B.C <full-sha> -F notes.md`, then `git push origin meshkeep-vX.Y.Z-upstream-A.B.C`. A lightweight tag is refused.
 3. The workflow builds every image, bundles them and publishes a GitHub release marked pre-release, with the tag message as its notes. Edit the release to drop the pre-release mark once the images are tested on hardware.
 
-The workflow refuses to run past its first job unless the tag is annotated and a SHA in `meshkeep/COMPAT.md` is the tag's commit or an ancestor that differs from it only in `COMPAT.md`. A manual run that is not a dry run is refused off a tag.
+The workflow refuses to run past its gate unless the tag is annotated and a SHA in `meshkeep/COMPAT.md` is the tag's commit or an ancestor that differs from it only in `COMPAT.md`, Markdown files or workflow files. Depot and stock images use the depot record; companion images additionally need a `PASS` line in the companion record, matching the tag by the same rule. Manual runs that are not dry runs are refused off a tag.
+
+Any ESP32 companion release also needs [meshkeep-spec#228](https://github.com/meshkeep/meshkeep-spec/issues/228) (ESP32 entropy source on before `mk_init`), because the sender epoch and journal ID come from that source.
 
 ## What is built
 
-Every build sets `-DMESHKEEP_RELEASE=1` and labels the firmware `vX.Y.Z-upstream-A.B.C-<commit>`. The `mk_depot_RAK_4631` image is left out until an nRF52 depot has run on hardware.
+Every build sets `-DMESHKEEP_RELEASE=1` and labels the firmware `vX.Y.Z-upstream-A.B.C-<commit>`. The `mk_depot_RAK_4631` image is left out until an nRF52 depot has run on hardware. Companion images are built only for the boards named by the owner; the default is the Heltec V3 and the Wio Tracker L1, set in `MESHKEEP_COMPANION_BOARDS` in the workflow.
 
 | Envs | Images |
 | --- | --- |
 | `RAK_4631_companion_radio_ble`, `t1000e_companion_radio_ble` (nRF52) | `.uf2` (drag onto the bootloader drive) and `.zip` (serial or OTA DFU) |
-| `mk_depot_Heltec_v3`, `mk_depot_heltec_v4`, `mk_depot_LilyGo_T3S3_sx1262`, and the Heltec V3, Heltec V4, LilyGo T3S3 and T-Beam S3 Supreme `_companion_radio_ble` (ESP32-S3) | `-merged.bin` (bootloader, partitions and app, flash at offset 0) and `.bin` (app only, for updates), the merged image made by upstream's `merge-bin.py` |
+| `mk_companion_WioTrackerL1_ble`, `mk_companion_WioTrackerL1_usb` (nRF52) | `.uf2` and `.zip` |
+| `mk_depot_Heltec_v3`, `mk_depot_heltec_v4`, `mk_depot_LilyGo_T3S3_sx1262`, `mk_companion_Heltec_v3_ble`, `mk_companion_Heltec_v3_usb`, and the Heltec V3, Heltec V4, LilyGo T3S3 and T-Beam S3 Supreme `_companion_radio_ble` (ESP32-S3) | `-merged.bin` (bootloader, partitions and app, flash at offset 0) and `.bin` (app only, for updates), the merged image made by upstream's `merge-bin.py` |
 
 Probe and blocktest envs are test images and are never released. Stock repeaters and room servers are not shipped.
 
