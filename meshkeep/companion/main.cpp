@@ -354,7 +354,16 @@ void setup() {
 static void loopCore() {
   the_mesh.loop();
   interface_manager.loop();
+  LocationProvider *location = sensors.getLocationProvider();              // Meshkeep: GPS writes the board RTC directly
+  static bool gps_was_waiting = true;                                      // Meshkeep: GPS sync state before sensors.loop
   sensors.loop();
+  if (location != NULL) {                                                  // Meshkeep: a GPS fix sets the clock in sensors.loop
+    bool gps_waiting = location->waitingTimeSync();                        // Meshkeep:
+    if (mk_clock_gps_fix(gps_was_waiting ? 1 : 0, gps_waiting ? 1 : 0)) {  // Meshkeep: trust only the fix's sync edge
+      mk_rtc.note_gps_set();                                               // Meshkeep:
+    }                                                                      // Meshkeep:
+    gps_was_waiting = gps_waiting;                                         // Meshkeep:
+  }                                                                        // Meshkeep:
 }
 
 #if defined(DISPLAY_CLASS) && defined(EINK_REFRESH_LOOP)
