@@ -1,6 +1,6 @@
 # Sizes
 
-What the Meshkeep core adds to each board's image, from the `core` job of the `meshkeep` workflow (meshkeep-spec#69). Each probe row builds an upstream env and the same env with the core and boot probe linked (`mk_probe_` env in `meshkeep/platformio.ini`); each companion row builds an upstream companion env and the same env with the companion role linked (`mk_companion_` env). PlatformIO's size check gives the figures. The workflow's `sizes` job prints the current table; the figures below are from run 50455421716 on meshkeep-core 4edd84b1 (fieldtest-core-v11, ABI 0.9, `meshkeep-ffi` without RaptorQ), Rust 1.93.1 for nRF52 and Espressif's 1.93.0.0 for ESP32-S3.
+What the Meshkeep core adds to each board's image, from the `core` job of the `meshkeep` workflow (meshkeep-spec#69). Each probe row builds an upstream env and the same env with the core and boot probe linked (`mk_probe_` env in `meshkeep/platformio.ini`); each companion row builds an upstream companion env and the same env with the companion role linked (`mk_companion_` env). PlatformIO's size check gives the figures. The workflow's `sizes` job prints the current table; the figures below are from run 50458977680 on meshkeep-core 4edd84b1 (fieldtest-core-v11, ABI 0.9, `meshkeep-ffi` without RaptorQ), Rust 1.93.1 for nRF52 and Espressif's 1.93.0.0 for ESP32-S3.
 
 - Flash is the app region: the app partition on ESP32 (1.25 MB upstream `default.csv`, 2.94 MB Meshkeep `meshkeep/partitions/4mb.csv` on the T3-S3, 3.19 MB on the 8 MB Heltec V3), the application area on nRF52.
 - RAM is static `.data` and `.bss` only. The core's node lives on the heap within `heap_budget`: on a 64-bit host (ABI 0.2) the probe's member holds 1.6 KB and its depot 5.1 KB (peak). On-target heap figures need a bench run of the probe, which prints them on serial.
@@ -18,14 +18,14 @@ What the Meshkeep core adds to each board's image, from the `core` job of the `m
 | mk_probe_RAK_4631_repeater | RAK_4631_repeater | 466.4 | 196.4 | 133.2 (796.0) | 37.1 | 2.0 | 190.9 (230.0) |
 | mk_probe_t1000e_companion_radio_ble | t1000e_companion_radio_ble | 330.9 | 193.2 | 167.8 (692.0) | 142.4 | 2.0 | 85.5 (230.0) |
 | mk_probe_t1000e_repeater | t1000e_repeater | 302.9 | 193.3 | 295.8 (792.0) | 32.6 | 2.0 | 195.4 (230.0) |
-| mk_companion_Heltec_v3_ble | Heltec_v3_companion_radio_ble | 1640.3 | 305.5 | 1318.2 (3264.0) | 190.5 | 6.5 | 123.0 (320.0) |
-| mk_companion_Heltec_v3_usb | Heltec_v3_companion_radio_usb | 650.2 | 318.8 | 2295.0 (3264.0) | 101.2 | 6.3 | 212.4 (320.0) |
-| mk_companion_Heltec_v3_usb_bench | Heltec_v3_companion_radio_usb | 650.2 | 319.0 | 2294.8 (3264.0) | 101.2 | 6.3 | 212.4 (320.0) |
-| mk_companion_LilyGo_T3S3_sx1262_ble | LilyGo_T3S3_sx1262_companion_radio_ble | 1192.0 | 307.0 | 1509.0 (3008.0) | 166.1 | 6.3 | 147.6 (320.0) |
-| mk_companion_WioTrackerL1_ble | WioTrackerL1_companion_radio_ble | 431.2 | 250.3 | 10.5 (692.0) | 145.4 | 6.3 | 78.3 (230.0) |
-| mk_companion_WioTrackerL1_usb | WioTrackerL1_companion_radio_usb | 421.7 | 250.3 | 20.0 (692.0) | 141.0 | 6.3 | 82.6 (230.0) |
-| mk_companion_WioTrackerL1_usb_bench | WioTrackerL1_companion_radio_usb | 421.7 | 250.6 | 19.7 (692.0) | 141.0 | 6.3 | 82.6 (230.0) |
-| mk_companion_t1000e_ble | t1000e_companion_radio_ble | 330.9 | 252.7 | 108.4 (692.0) | 142.4 | 6.3 | 81.2 (230.0) |
+| mk_companion_Heltec_v3_ble | Heltec_v3_companion_radio_ble | 1640.3 | 305.8 | 1317.9 (3264.0) | 190.5 | 6.5 | 123.0 (320.0) |
+| mk_companion_Heltec_v3_usb | Heltec_v3_companion_radio_usb | 650.2 | 319.1 | 2294.7 (3264.0) | 101.2 | 6.3 | 212.4 (320.0) |
+| mk_companion_Heltec_v3_usb_bench | Heltec_v3_companion_radio_usb | 650.2 | 319.4 | 2294.4 (3264.0) | 101.2 | 6.3 | 212.4 (320.0) |
+| mk_companion_LilyGo_T3S3_sx1262_ble | LilyGo_T3S3_sx1262_companion_radio_ble | 1192.0 | 307.3 | 1508.7 (3008.0) | 166.1 | 6.3 | 147.6 (320.0) |
+| mk_companion_WioTrackerL1_ble | WioTrackerL1_companion_radio_ble | 431.2 | 250.9 | 9.9 (692.0) | 145.4 | 6.3 | 78.3 (230.0) |
+| mk_companion_WioTrackerL1_usb | WioTrackerL1_companion_radio_usb | 421.7 | 250.9 | 19.4 (692.0) | 141.0 | 6.3 | 82.6 (230.0) |
+| mk_companion_WioTrackerL1_usb_bench | WioTrackerL1_companion_radio_usb | 421.7 | 251.2 | 19.1 (692.0) | 141.0 | 6.3 | 82.6 (230.0) |
+| mk_companion_t1000e_ble | t1000e_companion_radio_ble | 330.9 | 253.3 | 107.8 (692.0) | 142.4 | 6.3 | 81.2 (230.0) |
 
 `mk_base_LilyGo_T3S3_sx1262_companion_radio_wifi` is upstream code only: the T3-S3 companion with the WiFi interface, built as upstream's `Heltec_v3_companion_radio_wifi` is, on the 4 MB table. Upstream has no such env. Upstream's WiFi companions replace BLE rather than add to it, which is why they are smaller than the BLE ones.
 
@@ -45,11 +45,11 @@ Raw sizes: filesystem metadata (SPIFFS pages, LittleFS blocks and directory entr
 
 ## What fits
 
-- **ESP32-S3.** The core adds about 237 KB to a probe image and the companion role about 305 KB. The T3-S3 does not fit upstream's `default.csv`: its BLE companion is 1192 KB of a 1280 KB slot, and 1430 KB with the probe core. On the Meshkeep 4 MB table (one 2.94 MB slot) the T3-S3 companion fits with 1509.0 KB free; the Heltec V3 companion has 1318.2 KB free (BLE) and 2295.0 KB (USB). Adding the web page budget (256 KB) and RaptorQ (about 164 KB on ESP32-S3 in the meshkeep-spec#34 spike, which includes HAL code) still leaves about 1 MB of the T3-S3 slot.
+- **ESP32-S3.** The core adds about 237 KB to a probe image and the companion role about 305 KB. The T3-S3 does not fit upstream's `default.csv`: its BLE companion is 1192 KB of a 1280 KB slot, and 1430 KB with the probe core. On the Meshkeep 4 MB table (one 2.94 MB slot) the T3-S3 companion fits with 1508.7 KB free; the Heltec V3 companion has 1317.9 KB free (BLE) and 2294.7 KB (USB). Adding the web page budget (256 KB) and RaptorQ (about 164 KB on ESP32-S3 in the meshkeep-spec#34 spike, which includes HAL code) still leaves about 1 MB of the T3-S3 slot.
 - **nRF52840, repeater bases.** Both fit with room: 133 KB (RAK4631) and 296 KB (T1000-E) of flash free after the probe core.
 - **nRF52840, RAK4631 companion.** The probe image leaves 0.0 KB free, and the companion image does not fit the 696.0 KB application region on ExtraFS: the link overflows it by 57,744 bytes (56.4 KB; 752.4 KB needed). `mk_companion_RAK_4631_ble` is defined in `meshkeep/platformio.ini` but left out of the CI matrix rather than trimming anything. RaptorQ (about 140 KB of flash on thumbv7em in the #34 spike) does not fit either.
-- **nRF52840, T1000-E companion.** 108.4 KB of flash free after the companion role, so it fits with room; its RAM would not be settled until the bench measures free heap with BLE active (K = 4 decode peaks at about 40 KB on a 32-bit host).
-- **nRF52840, Wio Tracker L1 companion.** The BLE image has 10.5 KB and the USB image 20.0 KB of flash free; it fits but needs watching before any addition.
+- **nRF52840, T1000-E companion.** 107.8 KB of flash free after the companion role, so it fits with room; its RAM would not be settled until the bench measures free heap with BLE active (K = 4 decode peaks at about 40 KB on a 32-bit host).
+- **nRF52840, Wio Tracker L1 companion.** The BLE image has 9.9 KB and the USB image 19.4 KB of flash free; it fits but needs watching before any addition.
 
 ## Not covered here
 
