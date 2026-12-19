@@ -78,6 +78,12 @@ jobs:
           - { base: LilyGo_T3S3_sx1262_companion_radio_ble, env: mk_probe_LilyGo_T3S3_sx1262_companion_radio_ble, rust: esp32s3 }
           - { base: LilyGo_T3S3_sx1262_repeater, env: mk_probe_LilyGo_T3S3_sx1262_repeater, rust: esp32s3 }
           - { base: mk_base_LilyGo_T3S3_sx1262_companion_radio_wifi, env: mk_probe_LilyGo_T3S3_sx1262_companion_radio_wifi, rust: esp32s3 }
+          # Companion firmware (meshkeep/companion) against the stock companion it is built on.
+          - { base: Heltec_v3_companion_radio_ble, env: mk_companion_Heltec_v3_ble, rust: esp32s3 }
+          - { base: Heltec_v3_companion_radio_usb, env: mk_companion_Heltec_v3_usb, rust: esp32s3 }
+          # The Wio Tracker L1 is nRF52 s140 v7.
+          - { base: WioTrackerL1_companion_radio_ble, env: mk_companion_WioTrackerL1_ble, rust: nrf52 }
+          - { base: WioTrackerL1_companion_radio_usb, env: mk_companion_WioTrackerL1_usb, rust: nrf52 }
           # Depot firmware (meshkeep/depot) against the repeater it is built on.
           - { base: RAK_4631_repeater, env: mk_depot_RAK_4631, rust: nrf52 }
           - { base: Heltec_v3_repeater, env: mk_depot_Heltec_v3, rust: esp32s3 }
@@ -88,6 +94,9 @@ jobs:
           - { base: Heltec_v3_repeater, env: mk_depot_Heltec_v3_bench, rust: esp32s3, bench: '869.462' }
           - { base: heltec_v4_repeater, env: mk_depot_heltec_v4_bench, rust: esp32s3, bench: '869.462' }
           - { base: LilyGo_T3S3_sx1262_repeater, env: mk_depot_LilyGo_T3S3_sx1262_bench, rust: esp32s3, bench: '869.462' }
+          # Companion bench images: the USB companions on the bench radio settings.
+          - { base: Heltec_v3_companion_radio_usb, env: mk_companion_Heltec_v3_usb_bench, rust: esp32s3, bench: '869.462' }
+          - { base: WioTrackerL1_companion_radio_usb, env: mk_companion_WioTrackerL1_usb_bench, rust: nrf52, bench: '869.462' }
     steps:
       - uses: actions/checkout@v6
         with:
@@ -146,7 +155,7 @@ jobs:
 
       # The loop task's stack against the core's deepest paths (meshkeep-spec#296).
       - name: Loop stack
-        if: startsWith(matrix.env, 'mk_depot_') || startsWith(matrix.env, 'mk_probe_')
+        if: startsWith(matrix.env, 'mk_depot_') || startsWith(matrix.env, 'mk_probe_') || startsWith(matrix.env, 'mk_companion_')
         run: python3 meshkeep/build/check_stack.py .pio/build/${{ matrix.env }} ${{ matrix.rust }}
 
       - name: Sizes
@@ -196,6 +205,8 @@ jobs:
         with:
           submodules: true
       - run: meshkeep/test/run.sh
+      - name: Companion main copy
+        run: meshkeep/scripts/check-companion-main.sh
 
   # The depot web page in headless Chromium against mkpage-test (meshkeep/web/test).
   page:

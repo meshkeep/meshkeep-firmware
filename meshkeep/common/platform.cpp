@@ -13,9 +13,12 @@
 #include <bootloader_random.h>
 #include <esp_heap_caps.h>
 #include <esp_system.h>
-// TODO(S16): the entropy source asks the depot WiFi manager whether RF is on;
-// give platform a role hook for the companion's BLE and WiFi state.
-#include "manager.h"
+#if defined(BLE_PIN_CODE)
+#include <esp_bt.h>
+#endif
+#if defined(ENABLE_WIFI_INTERFACE)
+#include <WiFi.h>
+#endif
 #elif defined(NRF52_PLATFORM)
 #include <nrf.h>
 #include <nrf_sdm.h>
@@ -101,13 +104,28 @@ uint64_t mk_platform_mono_ms() {
 
 // ---- Platform callbacks ----
 
+#if defined(ESP32)
+// Whether ESP32 RF is running, so esp_fill_random is a true RNG without the
+// bootloader entropy source. The depot's WiFi manager defines the same
+// symbol and wins at link time; companion, probe and other builds use this
+// default: BLE or the WiFi station interface when compiled in.
+__attribute__((weak)) bool mkw_rf_on() {
+#if defined(BLE_PIN_CODE)
+  if (esp_bt_controller_get_status() == ESP_BT_CONTROLLER_STATUS_ENABLED) return true;
+#endif
+#if defined(ENABLE_WIFI_INTERFACE)
+  if (WiFi.getMode() != WIFI_MODE_NULL) return true;
+#endif
+  return false;
+}
+#endif
+
 void mk_platform_random(void *, uint8_t *p, size_t n) {
 #if defined(ESP32)
   // esp_fill_random is a true RNG only while RF or the bootloader entropy
-  // source is on (meshkeep-spec#228). Depots run no BLE, and WiFi only while
-  // the access point is on; the source must not run beside the radio. It
-  // holds the SAR ADC, which battery sense also uses, so it is on only for
-  // each draw.
+  // source is on (meshkeep-spec#228). The source must not run beside the
+  // radio. It holds the SAR ADC, which battery sense also uses, so it is on
+  // only for each draw when RF is not running.
   bool rf = mkw_rf_on();
   if (!rf) bootloader_random_enable();
   esp_fill_random(p, n);

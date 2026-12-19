@@ -12,7 +12,10 @@ and mk_init on the full graph. Depot images check mk_proto_rx and mk_init on
 the depot-only graph passed to stack-report.py as --depot-only (member,
 outbox and sync removed, as on a depot image), plus the depot receive path
 through mk_rx on the same depot-only graph. Companion images have the member
-role and use the full graph.
+role and use the full graph, checking the entry points the companion
+firmware calls (mk_init, mk_restore, mk_start, mk_configure, mk_command,
+mk_rx, mk_tick, mk_poll_output, mk_poll_tx, mk_proto_rx, mk_proto_poll and
+mk_clock_take).
 
 meshkeep-spec#296. Run after `pio run -e <depot, probe or companion env>`.
 """
@@ -52,7 +55,7 @@ def define(name):
     text = open(os.path.join(root, "meshkeep", "common", "stack.h")).read()
     if "#if defined(MESHKEEP_PROBE)" in text:
         after = text.split("#if defined(MESHKEEP_PROBE)", 1)[1]
-        if is_probe:
+        if is_probe or is_companion:
             block = after.split("#else", 1)[0]
         else:
             block = after.split("#else", 1)[1]
@@ -105,6 +108,8 @@ nm = subprocess.run([pkgs + prefix + "nm", elf], capture_output=True, text=True,
 syms = {line.split()[-1]: line.split()[-2] for line in nm.splitlines() if len(line.split()) >= 2}
 if is_probe and "mk_probe_run" not in syms:
     sys.exit("check_stack: probe image has no mk_probe_run")
+if is_companion and "mk_init" not in syms:
+    sys.exit("check_stack: companion image has no mk_init (core not linked)")
 check_linked(syms)
 
 stack = define("MK_LOOP_STACK_BYTES")
@@ -118,6 +123,11 @@ else:
 print("loop stack %d bytes, core budget %d (margin %d)" % (stack, budget, MARGIN), flush=True)
 if is_depot:
     checks = ["mk_proto_rx", "mk_init"]
+elif is_companion:
+    checks = [
+        "mk_init", "mk_restore", "mk_start", "mk_configure", "mk_command", "mk_rx", "mk_tick",
+        "mk_poll_output", "mk_poll_tx", "mk_proto_rx", "mk_proto_poll", "mk_clock_take",
+    ]
 else:
     checks = ["mk_configure", "mk_start", "mk_rx", "mk_init"]
 cmd = [sys.executable, os.path.join(root, "meshkeep", "core", "tools", "stack-report.py"),

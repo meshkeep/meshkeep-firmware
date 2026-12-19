@@ -4,6 +4,7 @@
 #include <string.h>
 
 #include "clock.h"
+#include "companion.h"
 #include "tap.h"
 
 static int failures;
@@ -262,6 +263,21 @@ static void test_clock_rtc_counts() {
   CHECK(mk_clock_rtc_counts(1, 0, 0) == 1);
 }
 
+static void test_journal_space() {
+  const uint32_t need = 65536;
+  // Empty journal: the raw free space must hold the whole journal.
+  CHECK(mk_companion_journal_space_ok(need, 0, 0, need));
+  CHECK(!mk_companion_journal_space_ok(need - 1, 0, 0, need));
+  // A filled journal: its current files already hold that much space and
+  // count as free, so a full filesystem with a full journal still fits.
+  CHECK(mk_companion_journal_space_ok(0, 32768, 32768, need));
+  CHECK(mk_companion_journal_space_ok(6000, 30000, 30000, need));
+  CHECK(!mk_companion_journal_space_ok(0, 32768, 32767, need));
+  CHECK(!mk_companion_journal_space_ok(5000, 30000, 30000, need));
+  // Half the journal present and no free space is not enough.
+  CHECK(!mk_companion_journal_space_ok(0, 32768, 0, need));
+}
+
 static void test_clock_forward() {
   const uint32_t rtc = 1790000100u;
   // SET_CLOCK earlier than the RTC, or equal: no change.
@@ -284,6 +300,7 @@ int main() {
   test_disconnect_ends_only_that_link();
   test_hold_and_take();
   test_clock_rtc_counts();
+  test_journal_space();
   test_clock_forward();
   if (failures) {
     printf("%d failed\n", failures);

@@ -5,7 +5,7 @@
 #pragma once
 
 #if defined(MESHKEEP_BENCH) && defined(MESHKEEP_RELEASE)
-#error "bench images are never released: drop MESHKEEP_RELEASE or use a mk_depot_ env"
+#error "bench images are never released: drop MESHKEEP_RELEASE or use a mk_depot_ or mk_companion_ env"
 #endif
 
 #if defined(MESHKEEP_BENCH)
@@ -29,6 +29,9 @@
 static const char mk_bench_banner[] = "meshkeep: bench radio " MK_BENCH_STR(LORA_FREQ) " MHz, bw " MK_BENCH_STR(
   LORA_BW) ", sf " MK_BENCH_STR(LORA_SF) ", cr 4/" MK_BENCH_STR(LORA_CR) ", tx " MK_BENCH_STR(
   LORA_TX_POWER) " dBm, repeat on, no adverts";
+static const char mk_bench_banner_companion[] = "meshkeep: bench radio " MK_BENCH_STR(LORA_FREQ) " MHz, bw " MK_BENCH_STR(
+  LORA_BW) ", sf " MK_BENCH_STR(LORA_SF) ", cr 4/" MK_BENCH_STR(LORA_CR) ", tx " MK_BENCH_STR(
+  LORA_TX_POWER) " dBm, repeat off, no adverts";
 
 // Overwrites the radio, repeat and advert prefs of a NodePrefs.
 template <class P> void mk_bench_force(P &p) {
@@ -41,6 +44,20 @@ template <class P> void mk_bench_force(P &p) {
   p.disable_fwd = 0;  // repeat on: relays and traces run, as on a real depot
   p.advert_interval = 0;
   p.flood_advert_interval = 0;
+}
+
+// The companion NodePrefs has the radio and location settings and the
+// repeat switch under `repeat`, and no periodic advert timers. A companion
+// bench image repeats off: a client companion does not repeat and upstream
+// refuses client repeat at the bench frequency.
+template <class P> void mk_bench_force_companion(P &p) {
+  p.freq = LORA_FREQ;
+  p.bw = LORA_BW;
+  p.sf = LORA_SF;
+  p.cr = LORA_CR;
+  p.tx_power_dbm = LORA_TX_POWER;
+  p.advert_loc_policy = 0;  // ADVERT_LOC_NONE
+  p.setRepeatEn(false);      // repeat off for companion bench images
 }
 
 // CLI lines a bench image refuses, on serial and over remote admin: they move
