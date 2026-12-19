@@ -84,10 +84,12 @@ uint32_t mk_blocks_within(uint32_t block_size, uint32_t prog_size, uint32_t bloc
 /* ---- Transmit priorities ----
  * MeshCore's queue sends the lowest number first. Upstream queues routed
  * traffic at 0, the node's own packets at 0 to 5, and a forwarded flood at
- * its hop count (at most 63). Depot packets go at 0xF0 plus their class, so
- * they never pass anything upstream queues, and keep transmit order among
- * themselves (state-machines.md): statuses and lists, announcements,
- * replays and push batches, push symbols. */
+ * its hop count (at most 63). Member packets go at priority 1, the priority
+ * upstream's Mesh::sendFlood gives a companion's own channel message (core
+ * interface, how the fork uses it). Depot packets go at 0xF0 plus their
+ * class, so they never pass anything upstream queues, and keep transmit
+ * order among themselves (state-machines.md): statuses and lists,
+ * announcements, replays and push batches, push symbols. */
 #define MK_TX_PRIORITY_BASE 0xF0
 uint8_t mk_tx_priority(uint8_t tx_class);
 

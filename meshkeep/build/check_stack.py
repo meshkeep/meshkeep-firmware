@@ -8,11 +8,13 @@ meshkeep/core/tools/stack-report.py, must leave MARGIN bytes of the loop
 stack for the C++ frames above it and headroom.
 
 Probe images check the member entry points mk_configure, mk_start, mk_rx
-and mk_init. Depot images check mk_proto_rx and mk_init, plus the depot
-receive path through mk_rx on the depot-only graph (member, outbox and sync
-removed, as on a depot image).
+and mk_init on the full graph. Depot images check mk_proto_rx and mk_init on
+the depot-only graph passed to stack-report.py as --depot-only (member,
+outbox and sync removed, as on a depot image), plus the depot receive path
+through mk_rx on the same depot-only graph. Companion images have the member
+role and use the full graph.
 
-meshkeep-spec#296. Run after `pio run -e <depot or probe env>`.
+meshkeep-spec#296. Run after `pio run -e <depot, probe or companion env>`.
 """
 import glob
 import importlib.util
@@ -40,6 +42,10 @@ elf = os.path.join(build, "firmware.elf")
 lib = os.path.join(os.path.dirname(os.path.abspath(build)), "meshkeep-rust", target, "firmware", "libmeshkeep_ffi.a")
 env_dir = os.path.basename(os.path.abspath(build))
 is_probe = env_dir.startswith("mk_probe_")
+is_depot = env_dir.startswith("mk_depot_")
+is_companion = env_dir.startswith("mk_companion_")
+if not (is_probe or is_depot or is_companion):
+    sys.exit("check_stack: %s is not a mk_probe_, mk_depot_ or mk_companion_ env" % env_dir)
 
 
 def define(name):
@@ -110,14 +116,21 @@ if arch == "thumb":
 else:
     objdump = pkgs + prefix + "objdump"
 print("loop stack %d bytes, core budget %d (margin %d)" % (stack, budget, MARGIN), flush=True)
-checks = ["mk_configure", "mk_start", "mk_rx", "mk_init"] if is_probe else ["mk_proto_rx", "mk_init"]
+if is_depot:
+    checks = ["mk_proto_rx", "mk_init"]
+else:
+    checks = ["mk_configure", "mk_start", "mk_rx", "mk_init"]
 cmd = [sys.executable, os.path.join(root, "meshkeep", "core", "tools", "stack-report.py"),
        "--arch", arch, "--objdump", objdump, "--top", "5"]
+# Depot images have no member role (max_member_channels 0): use the
+# depot-only graph so the core's member paths are not charged to them.
+if is_depot:
+    cmd.append("--depot-only")
 for name in checks:
     cmd += ["--check", "%s:%d" % (name, budget)]
 cmd.append(lib)
 rc = subprocess.call(cmd)
 rc_depot = 0
-if not is_probe:
+if is_depot:
     rc_depot = check_depot_rx(os.path.join(root, "meshkeep", "core", "tools", "stack-report.py"), budget)
 sys.exit(rc or rc_depot)
