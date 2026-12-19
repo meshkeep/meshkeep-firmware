@@ -13,9 +13,19 @@ void mk_clock_sets_watch(struct mk_clock_sets *s) {
 }
 
 void mk_clock_sets_note(struct mk_clock_sets *s) {
-  if (s->watching) s->saw_set = 1;
+  if (s->watching) {
+    s->saw_set = 1;
+    s->changed = 1;
+  }
 }
 
 void mk_clock_sets_note_gps(struct mk_clock_sets *s) {
   s->gps_set = 1;
+  s->changed = 1;
+}
+
+int mk_clock_sets_take_change(struct mk_clock_sets *s) {
+  int changed = s->changed != 0;
+  s->changed = 0;
+  return changed;
 }

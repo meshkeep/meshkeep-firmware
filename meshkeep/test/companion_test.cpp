@@ -301,6 +301,39 @@ static void test_clock_trusted_sources() {
   CHECK(mk_clock_rtc_counts(contact_old, early.saw_set || early.gps_set) == 1);
 }
 
+static void test_clock_change_rechecks() {
+  // A trusted set asks the companion loop to call mk_tick straight away, so
+  // held messages are re-checked with the new clock instead of at their old
+  // timers. The boot contact set before watch does not ask for a tick.
+  struct mk_clock_sets s;
+  memset(&s, 0, sizeof s);
+  mk_clock_sets_note(&s);
+  CHECK(mk_clock_sets_take_change(&s) == 0);
+  mk_clock_sets_watch(&s);
+  CHECK(mk_clock_sets_take_change(&s) == 0);
+
+  // Stock CMD_SET_DEVICE_TIME calls setCurrentTime on the watched wrapper.
+  mk_clock_sets_note(&s);
+  CHECK(mk_clock_sets_take_change(&s) == 1);
+  CHECK(mk_clock_sets_take_change(&s) == 0);
+  // A later correction asks for another re-check.
+  mk_clock_sets_note(&s);
+  CHECK(mk_clock_sets_take_change(&s) == 1);
+  CHECK(mk_clock_sets_take_change(&s) == 0);
+
+  // A GPS fix asks for a re-check too, once per fix.
+  struct mk_clock_sets g;
+  memset(&g, 0, sizeof g);
+  mk_clock_sets_note(&g);
+  mk_clock_sets_watch(&g);
+  CHECK(mk_clock_sets_take_change(&g) == 0);
+  mk_clock_sets_note_gps(&g);
+  CHECK(mk_clock_sets_take_change(&g) == 1);
+  CHECK(mk_clock_sets_take_change(&g) == 0);
+  mk_clock_sets_note_gps(&g);
+  CHECK(mk_clock_sets_take_change(&g) == 1);
+}
+
 static void test_panic_guard() {
   // Plain power cycles and USB resets are not panics: boot leaves the count
   // untouched and never trips it, however many short sessions there are.
@@ -502,6 +535,7 @@ int main() {
   test_hold_and_take();
   test_clock_rtc_counts();
   test_clock_trusted_sources();
+  test_clock_change_rechecks();
   test_panic_guard();
   test_storage_fault_reply();
   test_journal_space();

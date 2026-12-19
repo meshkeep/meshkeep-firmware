@@ -23,6 +23,7 @@ struct mk_clock_sets {
   uint8_t watching;
   uint8_t saw_set;
   uint8_t gps_set;
+  uint8_t changed;
 };
 
 /* From now on a wrapper setCurrentTime counts. */
@@ -33,6 +34,10 @@ void mk_clock_sets_note(struct mk_clock_sets *s);
 
 /* A GPS fix set the RTC during this boot. */
 void mk_clock_sets_note_gps(struct mk_clock_sets *s);
+
+/* A trusted set happened since the last call: the core must tick straight
+ * away so waiting messages are re-checked with the new clock. Clears it. */
+int mk_clock_sets_take_change(struct mk_clock_sets *s);
 
 /* Returns the new RTC value when the time taken from mk_clock_take is
  * strictly later than rtc_now, else 0 for no change. MeshCore's RTC moves

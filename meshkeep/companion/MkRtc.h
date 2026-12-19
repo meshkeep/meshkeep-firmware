@@ -34,5 +34,8 @@ public:
   // A GPS fix set the board RTC during this boot.
   void note_gps_set() { mk_clock_sets_note_gps(&_sets); }
 
+  // One-shot: a trusted set happened since the last call.
+  bool take_clock_change() { return mk_clock_sets_take_change(&_sets) != 0; }
+
   bool trusted() const { return _sets.saw_set != 0 || _sets.gps_set != 0; }
 };

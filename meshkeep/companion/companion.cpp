@@ -777,6 +777,7 @@ void mk_companion_loop() {
     uint32_t next = mk_clock_forward(now, taken);
     if (next != 0) rtc_wrap->setCurrentTime(next);  // forwards only
   }
+  bool clock_changed = rtc_wrap != NULL && rtc_wrap->take_clock_change();
   mk_now n = now_ms();
   if (!boot_counter_cleared && n.mono_ms >= core_start_ms &&
       mk_panic_guard_clear(n.mono_ms - core_start_ms)) {
@@ -787,7 +788,7 @@ void mk_companion_loop() {
     }
     if (ok) boot_counter_cleared = true;
   }
-  if (mk_next_deadline(core) <= n.mono_ms) mk_tick(core, n);
+  if (clock_changed || mk_next_deadline(core) <= n.mono_ms) mk_tick(core, n);
   drain_outputs();
   drain_proto();
 }
