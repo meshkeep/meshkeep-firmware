@@ -481,12 +481,20 @@ static void journal_changed(uint8_t) {}
 static int32_t journal_append(void *, uint8_t file, const uint8_t *buf, size_t len) {
   if (file > 1) return -1;
   journal_changed(file);
-  return fs_append(journal_path(file), buf, len) ? 0 : -1;
+  bool ok = fs_append(journal_path(file), buf, len);
+#if defined(MESHKEEP_BENCH)
+  Serial.printf("mkdiag: journal append file %u len %u ok %d\r\n", (unsigned)file, (unsigned)len, ok ? 1 : 0);
+#endif
+  return ok ? 0 : -1;
 }
 static int32_t journal_reset(void *, uint8_t file) {
   if (file > 1) return -1;
   journal_changed(file);
-  return fs_remove(journal_path(file)) ? 0 : -1;
+  bool ok = fs_remove(journal_path(file));
+#if defined(MESHKEEP_BENCH)
+  Serial.printf("mkdiag: journal reset file %u ok %d\r\n", (unsigned)file, ok ? 1 : 0);
+#endif
+  return ok ? 0 : -1;
 }
 
 // ---- Time ----
@@ -583,6 +591,9 @@ static void drain_outputs() {
     if (kind == MK_OUT_PERSIST) {
       bool ok = mk_records_put(key, out_buf, len);
       if (!ok) Serial.printf("meshkeep: record class %u not written\r\n", (unsigned)key[0]);
+#if defined(MESHKEEP_BENCH)
+      Serial.printf("mkdiag: persist class %u len %u ok %d\r\n", (unsigned)key[0], (unsigned)len, ok ? 1 : 0);
+#endif
       mk_persist_done(core, now_ms(), ok);
     } else if (kind == MK_OUT_EVENT) {
       on_event(out_buf, len);
@@ -798,6 +809,22 @@ void mk_companion_loop() {
   if (mk_next_deadline(core) <= n.mono_ms) mk_tick(core, n);
   drain_outputs();
   drain_proto();
+#if defined(MESHKEEP_BENCH)
+  static uint64_t diag_at;
+  if (n.mono_ms >= diag_at) {
+    diag_at = n.mono_ms + 5000;
+    mk_status st;
+    memset(&st, 0, sizeof st);
+    st.size = sizeof st;
+    int32_t sr = mk_status_read(core, &st);
+    int held = 0;
+    for (int i = 0; i < tap_count; i++) held |= taps[i]->has_held() ? 1 : 0;
+    Serial.printf("mkdiag: t %lu unix %lu sr %ld outbox %lu out_wait %lu tx_wait %lu faults %02x err %ld tap_held %d\r\n",
+                  (unsigned long)(n.mono_ms / 1000), (unsigned long)n.unix_s, (long)sr,
+                  (unsigned long)st.outbox_messages, (unsigned long)st.outputs_waiting,
+                  (unsigned long)st.tx_waiting, (unsigned)st.faults, (long)st.last_error, held);
+  }
+#endif
 }
 
 void mk_companion_rx(const uint8_t *raw, int len, float snr, float rssi) {
@@ -819,6 +846,9 @@ int mk_companion_poll_tx(uint8_t *buf, size_t cap, size_t *len, uint8_t *tx_clas
   if (r != 1) return 0;
   uint32_t h = 0;
   int has = mk_last_tx_handle(core, &h);
+#if defined(MESHKEEP_BENCH)
+  Serial.printf("mkdiag: tx len %u class %u handle %d %lx\r\n", (unsigned)*len, (unsigned)*tx_class, has, (unsigned long)h);
+#endif
   if (handle != NULL) *handle = h;
   if (has_handle != NULL) *has_handle = has == 1 ? 1 : 0;
   return 1;
@@ -835,6 +865,9 @@ void mk_companion_transmitted(uint32_t handle) {
   cmd[5] = (uint8_t)(handle >> 24);
   int32_t r = mk_command(core, now_ms(), cmd, sizeof cmd);
   if (r != MK_OK) Serial.printf("meshkeep: transmitted error %ld\r\n", (long)r);
+#if defined(MESHKEEP_BENCH)
+  Serial.printf("mkdiag: transmitted %lx r %ld\r\n", (unsigned long)handle, (long)r);
+#endif
 }
 
 int mk_companion_running() {
