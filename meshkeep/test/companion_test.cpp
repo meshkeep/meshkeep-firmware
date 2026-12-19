@@ -5,6 +5,7 @@
 
 #include "clock.h"
 #include "companion.h"
+#include "jcache.h"
 #include "tap.h"
 
 static int failures;
@@ -377,6 +378,85 @@ static void test_clock_forward() {
   CHECK(mk_clock_forward(0, 0) == 0);
 }
 
+// A journal file on a fake filesystem that counts platform reads.
+struct fake_journal {
+  uint8_t data[2][8192];
+  uint32_t len[2];
+  int fills;
+  int fail;
+};
+
+static bool fake_fill(void *ctx, uint8_t file, uint32_t off, uint8_t *buf, uint32_t want) {
+  fake_journal *j = (fake_journal *)ctx;
+  j->fills++;
+  if (j->fail || off + want > j->len[file]) return false;
+  memcpy(buf, j->data[file] + off, want);
+  return true;
+}
+
+static int32_t fake_size(void *ctx, uint8_t file) {
+  return (int32_t)((fake_journal *)ctx)->len[file];
+}
+
+static void test_journal_read_cache() {
+  static fake_journal j;
+  memset(&j, 0, sizeof j);
+  for (uint32_t i = 0; i < 6000; i++) j.data[0][i] = (uint8_t)(i * 7 + 3);
+  j.len[0] = 6000;
+  for (uint32_t i = 0; i < 100; i++) j.data[1][i] = (uint8_t)(255 - i);
+  j.len[1] = 100;
+  uint8_t buf[512];
+  mk_jcache c;
+  mk_jcache_init(&c, buf, sizeof buf);
+
+  // The core's start-up scan: per record a 6-byte header, body chunks of 64
+  // and a 4-byte CRC. Every byte matches, and the reads cost one platform
+  // read per 512-byte window, not one per call (spec #343: 1800 file opens
+  // made a 30 KB journal take over a minute to start).
+  uint32_t off = 16;
+  int calls = 0;
+  bool same = true;
+  while (off + 80 <= 6000) {
+    uint8_t part[64];
+    uint32_t pieces[4] = {6, 64, 6, 4};
+    for (int k = 0; k < 4; k++) {
+      CHECK(mk_jcache_read(&c, 0, off, part, pieces[k], fake_size, fake_fill, &j) == 0);
+      calls++;
+      for (uint32_t b = 0; b < pieces[k]; b++) same = same && part[b] == j.data[0][off + b];
+      off += pieces[k];
+    }
+  }
+  CHECK(same);
+  CHECK(calls > 250);
+  CHECK(j.fills <= 6000 / 512 + 1);
+
+  // A read spanning two windows, and the other file, are right.
+  uint8_t span[40];
+  CHECK(mk_jcache_read(&c, 0, 1010, span, sizeof span, fake_size, fake_fill, &j) == 0);
+  CHECK(memcmp(span, j.data[0] + 1010, sizeof span) == 0);
+  CHECK(mk_jcache_read(&c, 1, 90, span, 10, fake_size, fake_fill, &j) == 0);
+  CHECK(memcmp(span, j.data[1] + 90, 10) == 0);
+
+  // Past the end is an error, and so is a failed platform read.
+  CHECK(mk_jcache_read(&c, 1, 95, span, 10, fake_size, fake_fill, &j) == -1);
+  CHECK(mk_jcache_read(&c, 0, 6000, span, 1, fake_size, fake_fill, &j) == -1);
+  j.fail = 1;
+  CHECK(mk_jcache_read(&c, 0, 4000, span, 4, fake_size, fake_fill, &j) == -1);
+  j.fail = 0;
+
+  // An append is read after it: dropping the window refetches.
+  CHECK(mk_jcache_read(&c, 1, 0, span, 4, fake_size, fake_fill, &j) == 0);
+  j.data[1][100] = 0xAB;
+  j.len[1] = 101;
+  mk_jcache_drop(&c, 1);
+  CHECK(mk_jcache_read(&c, 1, 100, span, 1, fake_size, fake_fill, &j) == 0 && span[0] == 0xAB);
+  // A reset file reads as empty.
+  CHECK(mk_jcache_read(&c, 1, 0, span, 4, fake_size, fake_fill, &j) == 0);
+  j.len[1] = 0;
+  mk_jcache_drop(&c, 1);
+  CHECK(mk_jcache_read(&c, 1, 0, span, 4, fake_size, fake_fill, &j) == -1);
+}
+
 int main() {
   test_route_per_link();
   test_handshake_ends_only_that_link();
@@ -388,6 +468,7 @@ int main() {
   test_storage_fault_reply();
   test_journal_space();
   test_clock_forward();
+  test_journal_read_cache();
   if (failures) {
     printf("%d failed\n", failures);
     return 1;
