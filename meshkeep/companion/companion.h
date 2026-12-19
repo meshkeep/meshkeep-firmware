@@ -57,6 +57,16 @@ static inline int mk_panic_guard_boot(uint8_t *stored, int reset_was_panic) {
   return mk_panic_guard_trip(*stored);
 }
 
+// nRF52 POWER->RESETREAS capture bits: watchdog (DOG, bit 1) and CPU lockup
+// (LOCKUP, bit 3). The Adafruit core captures the register before it clears
+// it in init(); companion.cpp passes that captured value here.
+#define MK_PANIC_NRF_RESET_DOG (1u << 1)
+#define MK_PANIC_NRF_RESET_LOCKUP (1u << 3)
+
+static inline int mk_panic_guard_nrf_reset(uint32_t captured) {
+  return (captured & (MK_PANIC_NRF_RESET_DOG | MK_PANIC_NRF_RESET_LOCKUP)) != 0;
+}
+
 // Marks bit 0 (storage fault) in an OK HELLO or STATUS response from the
 // companion sub-protocol server when the firmware holds a storage fault. A
 // response frame is 0x50, op, tag, status, body; HELLO's faults byte is at

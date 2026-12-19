@@ -23,8 +23,6 @@
 #include <esp_system.h>
 #elif defined(NRF52_PLATFORM)
 #include <nrf.h>
-#include <nrf_sdm.h>
-#include <nrf_soc.h>
 #endif
 
 #if defined(QSPIFLASH)
@@ -342,18 +340,13 @@ static int reset_reason_was_panic() {
   return r == ESP_RST_PANIC || r == ESP_RST_INT_WDT || r == ESP_RST_TASK_WDT || r == ESP_RST_WDT;
 }
 #elif defined(NRF52_PLATFORM)
+static_assert((POWER_RESETREAS_DOG_Msk | POWER_RESETREAS_LOCKUP_Msk) ==
+                  (MK_PANIC_NRF_RESET_DOG | MK_PANIC_NRF_RESET_LOCKUP),
+              "nRF52 RESETREAS panic bits");
 static int reset_reason_was_panic() {
-  uint32_t r = 0;
-  uint8_t sd = 0;
-  sd_softdevice_is_enabled(&sd);
-  if (sd) {
-    if (sd_power_reset_reason_get(&r) != NRF_SUCCESS) r = 0;
-    sd_power_reset_reason_clr(0xFFFFFFFF);
-  } else {
-    r = NRF_POWER->RESETREAS;
-    NRF_POWER->RESETREAS = 0xFFFFFFFF;  // write 1s to clear
-  }
-  return (r & (POWER_RESETREAS_LOCKUP_Msk | POWER_RESETREAS_DOG_Msk)) != 0;
+  // The Adafruit core captures RESETREAS and clears the register in init(),
+  // before setup() and board.begin(); read its captured value.
+  return mk_panic_guard_nrf_reset(readResetReason());
 }
 #else
 static int reset_reason_was_panic() {

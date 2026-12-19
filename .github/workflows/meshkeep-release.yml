@@ -98,8 +98,8 @@ jobs:
           case "$GITHUB_REF" in refs/tags/*) is_tag=1 ;; esac
           dry_run=0
           if [ "$EVENT_NAME" = "workflow_dispatch" ] && [ "$DRY_RUN" = "true" ]; then dry_run=1; fi
-          if [ "$is_tag" = 1 ] && [ "$dry_run" = 0 ]; then
-            # Tag push, or a manual non-dry run on a tag: enforce the records.
+          if [ "$is_tag" = 1 ]; then
+            # Every run on a tag ref, dry or not, is gated on the records.
             if [ -z "$depot" ]; then
               echo "::error::no compatibility record in meshkeep/COMPAT.md matches this tag (only Markdown and workflow files may change since the tested commit)"
               exit 1
@@ -113,8 +113,8 @@ jobs:
               echo "companion=false" >> "$GITHUB_OUTPUT"
             fi
           elif [ "$dry_run" = 1 ]; then
-            # Dry run: run the same record matching for the log, then build
-            # the whole release set for packaging.
+            # Dry run off a tag: run the same record matching for the log,
+            # then build the whole release set for packaging.
             echo "dry run gate: depot match ${depot:-none}, companion match ${companion:-none}; packaging companion images"
             echo "companion=true" >> "$GITHUB_OUTPUT"
           else
@@ -277,8 +277,8 @@ jobs:
           path: rust-notices.txt
 
   bundle:
-    needs: [build, rust-notices, build-companion]
-    if: ${{ always() && needs.build.result == 'success' && needs['rust-notices'].result == 'success' && (needs['build-companion'].result == 'success' || needs['build-companion'].result == 'skipped') }}
+    needs: [gate, build, rust-notices, build-companion]
+    if: ${{ always() && needs.gate.result == 'success' && needs.build.result == 'success' && needs['rust-notices'].result == 'success' && (needs['build-companion'].result == 'success' || needs['build-companion'].result == 'skipped') }}
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -304,8 +304,9 @@ jobs:
           path: dist
 
       # Pre-release until the images are tested on hardware. Notes come from the annotated tag message.
+      # A manual dry run on a tag must never publish, and bundle only runs after gate passed.
       - name: Publish pre-release
-        if: ${{ startsWith(github.ref, 'refs/tags/') }}
+        if: ${{ startsWith(github.ref, 'refs/tags/') && !(github.event_name == 'workflow_dispatch' && inputs.dry_run) }}
         env:
           GH_TOKEN: ${{ github.token }}
         run: gh release create "$GITHUB_REF_NAME" dist/* --verify-tag --prerelease --notes-from-tag --title "$GITHUB_REF_NAME"

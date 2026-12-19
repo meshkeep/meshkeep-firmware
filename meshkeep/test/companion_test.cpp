@@ -287,6 +287,20 @@ static void test_panic_guard() {
   CHECK(!mk_panic_guard_boot(&reset_stored, 1) && reset_stored == 2);
   CHECK(mk_panic_guard_boot(&reset_stored, 1) && reset_stored == 3);
 
+  // nRF52 captured RESETREAS values from before the core clears the
+  // register: watchdog (DOG, bit 1) and lockup (bit 3) count; a normal soft
+  // reset (SREQ, bit 2), pin reset (bit 0) or power-on (0) do not.
+  CHECK(!mk_panic_guard_nrf_reset(0));
+  CHECK(!mk_panic_guard_nrf_reset(1u << 0));
+  CHECK(!mk_panic_guard_nrf_reset(1u << 2));
+  CHECK(mk_panic_guard_nrf_reset(1u << 1));
+  CHECK(mk_panic_guard_nrf_reset(1u << 3));
+  uint8_t captured = 0;
+  CHECK(!mk_panic_guard_boot(&captured, mk_panic_guard_nrf_reset(1u << 2)) && captured == 0);
+  CHECK(!mk_panic_guard_boot(&captured, mk_panic_guard_nrf_reset(1u << 1)) && captured == 1);
+  CHECK(!mk_panic_guard_boot(&captured, mk_panic_guard_nrf_reset(1u << 3)) && captured == 2);
+  CHECK(mk_panic_guard_boot(&captured, mk_panic_guard_nrf_reset(1u << 1)) && captured == 3);
+
   // The count saturates instead of wrapping.
   CHECK(mk_panic_guard_panic(255, 0) == 255);
 
