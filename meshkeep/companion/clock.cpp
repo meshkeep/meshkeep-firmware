@@ -24,6 +24,10 @@ void mk_clock_sets_note_gps(struct mk_clock_sets *s) {
   s->changed = 1;
 }
 
+int mk_clock_gps_fix(int was_waiting, int waiting) {
+  return (was_waiting && !waiting) ? 1 : 0;
+}
+
 int mk_clock_sets_take_change(struct mk_clock_sets *s) {
   int changed = s->changed != 0;
   s->changed = 0;

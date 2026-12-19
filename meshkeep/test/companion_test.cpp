@@ -301,6 +301,28 @@ static void test_clock_trusted_sources() {
   CHECK(mk_clock_rtc_counts(contact_old, early.saw_set || early.gps_set) == 1);
 }
 
+static void test_clock_gps_only_on_fix() {
+  const uint32_t build = 1797638400u;
+  const uint32_t jumped = build + 5u;
+  struct mk_clock_sets s;
+  memset(&s, 0, sizeof s);
+  mk_clock_sets_watch(&s);
+
+  // A jump of more than 2 s while sensors.loop runs, with the GPS provider
+  // still waiting for a fix, is not a GPS set: the clock stays untrusted.
+  int gps_set = mk_clock_gps_fix(1, 1);
+  if (gps_set) mk_clock_sets_note_gps(&s);
+  CHECK(gps_set == 0);
+  CHECK(mk_clock_rtc_counts(jumped, s.saw_set || s.gps_set) == 0);
+
+  // Only the provider's waiting -> synced edge is a GPS fix.
+  CHECK(mk_clock_gps_fix(1, 0) == 1);
+  mk_clock_sets_note_gps(&s);
+  CHECK(mk_clock_rtc_counts(jumped, s.saw_set || s.gps_set) == 1);
+  CHECK(mk_clock_gps_fix(0, 0) == 0);
+  CHECK(mk_clock_gps_fix(0, 1) == 0);
+}
+
 static void test_clock_change_rechecks() {
   // A trusted set asks the companion loop to call mk_tick straight away, so
   // held messages are re-checked with the new clock instead of at their old
@@ -535,6 +557,7 @@ int main() {
   test_hold_and_take();
   test_clock_rtc_counts();
   test_clock_trusted_sources();
+  test_clock_gps_only_on_fix();
   test_clock_change_rechecks();
   test_panic_guard();
   test_storage_fault_reply();

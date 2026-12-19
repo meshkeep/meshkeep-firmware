@@ -35,6 +35,11 @@ void mk_clock_sets_note(struct mk_clock_sets *s);
 /* A GPS fix set the RTC during this boot. */
 void mk_clock_sets_note_gps(struct mk_clock_sets *s);
 
+/* One sensors.loop pass of GPS clock trust. Returns 1 only when the
+ * provider's waitingTimeSync fell from 1 to 0, meaning a GPS fix set the
+ * clock. RTC movement with no fix does not count. */
+int mk_clock_gps_fix(int was_waiting, int waiting);
+
 /* A trusted set happened since the last call: the core must tick straight
  * away so waiting messages are re-checked with the new clock. Clears it. */
 int mk_clock_sets_take_change(struct mk_clock_sets *s);
