@@ -247,21 +247,58 @@ static void test_hold_and_take() {
 }
 
 static void test_clock_rtc_counts() {
-  const uint32_t build = 1790000000u;
-  // No setCurrentTime seen: behind or equal to the build time is unset;
-  // strictly later counts as set (hardware RTC chip or GPS).
-  CHECK(mk_clock_rtc_counts(build - 1, build, 0) == 0);
-  CHECK(mk_clock_rtc_counts(0, build, 0) == 0);
-  CHECK(mk_clock_rtc_counts(build, build, 0) == 0);
-  CHECK(mk_clock_rtc_counts(build + 1, build, 0) == 1);
-  // setCurrentTime seen since boot always counts as set.
-  CHECK(mk_clock_rtc_counts(build - 1, build, 1) == 1);
-  CHECK(mk_clock_rtc_counts(0, build, 1) == 1);
-  CHECK(mk_clock_rtc_counts(build, build, 1) == 1);
-  CHECK(mk_clock_rtc_counts(build + 1, build, 1) == 1);
-  // Any non-zero reading later than a zero build time counts.
-  CHECK(mk_clock_rtc_counts(0, 0, 0) == 0);
-  CHECK(mk_clock_rtc_counts(1, 0, 0) == 1);
+  // The RTC counts only when set during this boot by the phone or a GPS fix.
+  CHECK(mk_clock_rtc_counts(0, 0) == 0);
+  CHECK(mk_clock_rtc_counts(0, 1) == 0);
+  CHECK(mk_clock_rtc_counts(1715825145u, 0) == 0);
+  CHECK(mk_clock_rtc_counts(1790000000u, 0) == 0);
+  CHECK(mk_clock_rtc_counts(1715825145u, 1) == 1);
+  CHECK(mk_clock_rtc_counts(1790000000u, 1) == 1);
+}
+
+static void test_clock_trusted_sources() {
+  const uint32_t build = 1797638400u;
+  const uint32_t contact_old = 1715825145u;
+  const uint32_t contact_new = build + 30u * 86400u;
+
+  // A contact time older than the build (May 2024 on a Dec 2026 image) set
+  // by MeshCore's begin() before the companion watches is unknown.
+  struct mk_clock_sets s;
+  memset(&s, 0, sizeof s);
+  mk_clock_sets_note(&s);
+  CHECK(s.saw_set == 0);
+  CHECK(mk_clock_rtc_counts(contact_old, s.saw_set || s.gps_set) == 0);
+  // A contact time newer than the build is just as unknown. This case fails
+  // on the old build-date rule, which trusted anything later than the build.
+  CHECK(mk_clock_rtc_counts(contact_new, s.saw_set || s.gps_set) == 0);
+  mk_clock_sets_watch(&s);
+  CHECK(mk_clock_rtc_counts(contact_old, s.saw_set || s.gps_set) == 0);
+  CHECK(mk_clock_rtc_counts(contact_new, s.saw_set || s.gps_set) == 0);
+
+  // Phone SET_CLOCK: the wrapper sees setCurrentTime after watch.
+  mk_clock_sets_note(&s);
+  CHECK(s.saw_set == 1);
+  CHECK(mk_clock_rtc_counts(build + 100u, s.saw_set || s.gps_set) == 1);
+  CHECK(mk_clock_rtc_counts(contact_old, s.saw_set || s.gps_set) == 1);
+  // Watching again changes nothing.
+  mk_clock_sets_watch(&s);
+  CHECK(s.saw_set == 1);
+
+  // GPS fix: the GPS provider writes the board RTC directly during boot.
+  struct mk_clock_sets g;
+  memset(&g, 0, sizeof g);
+  mk_clock_sets_note(&g);
+  mk_clock_sets_watch(&g);
+  CHECK(mk_clock_rtc_counts(contact_new, g.saw_set || g.gps_set) == 0);
+  mk_clock_sets_note_gps(&g);
+  CHECK(g.gps_set == 1);
+  CHECK(mk_clock_rtc_counts(contact_new, g.saw_set || g.gps_set) == 1);
+  CHECK(mk_clock_rtc_counts(contact_old, g.saw_set || g.gps_set) == 1);
+  // A GPS fix recorded before watch also counts: it is a set during this boot.
+  struct mk_clock_sets early;
+  memset(&early, 0, sizeof early);
+  mk_clock_sets_note_gps(&early);
+  CHECK(mk_clock_rtc_counts(contact_old, early.saw_set || early.gps_set) == 1);
 }
 
 static void test_panic_guard() {
@@ -464,6 +501,7 @@ int main() {
   test_disconnect_ends_only_that_link();
   test_hold_and_take();
   test_clock_rtc_counts();
+  test_clock_trusted_sources();
   test_panic_guard();
   test_storage_fault_reply();
   test_journal_space();

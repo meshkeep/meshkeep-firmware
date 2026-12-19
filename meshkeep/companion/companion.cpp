@@ -197,11 +197,13 @@ static bool fs_move_mk_aside() {
 #else
 #if defined(QSPIFLASH)
 #define MK_FS QSPIFlash
-// QSPI LittleFS reads of a 256-byte cache window go straight to
-// nrfx_qspi_read, which refuses an unaligned destination. Bounce every read
-// through this aligned buffer so no caller can trip it (spec #343).
+// QSPI LittleFS reads and writes of a 256-byte cache window go straight to
+// nrfx_qspi_read or nrfx_qspi_write, which refuse an unaligned buffer. Bounce
+// every read and write through this aligned buffer so no caller can trip it
+// (spec #343: a 434-byte journal append from the core failed with "LFS WRITE
+// FAILED" and set the journal fault, which stops every transmit).
 alignas(4) static uint8_t fs_bounce[256];
-static_assert(alignof(fs_bounce) >= 4, "QSPI reads need 4-byte alignment");
+static_assert(alignof(fs_bounce) >= 4, "QSPI reads and writes need 4-byte alignment");
 #else
 #define MK_FS ExtraFS
 #endif
@@ -234,11 +236,27 @@ static bool fs_read(const char *path, uint8_t *buf, size_t cap, size_t *n) {
   f.close();
   return whole;
 }
+static size_t fs_file_write(File &f, const uint8_t *p, size_t n) {
+#if defined(QSPIFLASH)
+  size_t done = 0;
+  while (done < n) {
+    size_t chunk = n - done;
+    if (chunk > sizeof fs_bounce) chunk = sizeof fs_bounce;
+    memcpy(fs_bounce, p + done, chunk);
+    size_t w = f.write(fs_bounce, chunk);
+    done += w;
+    if (w != chunk) break;
+  }
+  return done;
+#else
+  return f.write(p, n);
+#endif
+}
 static bool fs_write(const char *path, const uint8_t *p, size_t n) {
   MK_FS.remove(path);  // FILE_O_WRITE appends
   File f = MK_FS.open(path, FILE_O_WRITE);
   if (!f) return false;
-  size_t w = f.write(p, n);
+  size_t w = fs_file_write(f, p, n);
   f.flush();
   f.close();
   return w == n;
@@ -246,7 +264,7 @@ static bool fs_write(const char *path, const uint8_t *p, size_t n) {
 static bool fs_append(const char *path, const uint8_t *p, size_t n) {
   File f = MK_FS.open(path, FILE_O_WRITE);  // seeks to the end on open
   if (!f) return false;
-  size_t w = f.write(p, n);
+  size_t w = fs_file_write(f, p, n);
   f.flush();
   f.close();
   return w == n;
@@ -498,39 +516,12 @@ static void set_reason(const char *fmt, ...) {
   va_end(ap);
 }
 
-// The image build time in Unix seconds, from the compiler's date and time.
-static uint32_t build_unix() {
-  static uint32_t cached;
-  if (cached == 0) {
-    char mon[4] = {0};
-    int day = 1, year = 1970, hh = 0, mm = 0, ss = 0;
-    sscanf(__DATE__, "%3s %d %d", mon, &day, &year);
-    sscanf(__TIME__, "%d:%d:%d", &hh, &mm, &ss);
-    static const char months[] = "JanFebMarAprMayJunJulAugSepOctNovDec";
-    int month = 1;
-    for (int i = 0; i < 12; i++) {
-      if (strncmp(mon, months + i * 3, 3) == 0) {
-        month = i + 1;
-        break;
-      }
-    }
-    int y = year - (month <= 2 ? 1 : 0);
-    int era = (y >= 0 ? y : y - 399) / 400;
-    unsigned yoe = (unsigned)(y - era * 400);
-    unsigned doy = (153 * (unsigned)(month + (month > 2 ? -3 : 9)) + 2) / 5 + (unsigned)day - 1;
-    unsigned doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
-    long days = (long)era * 146097 + (long)doe - 719468;
-    cached = (uint32_t)(days * 86400L + hh * 3600 + mm * 60 + ss);
-  }
-  return cached;
-}
-
 static mk_now now_ms() {
   mk_now n;
   n.mono_ms = mk_platform_mono_ms();
   uint32_t rtc_now = rtc_wrap != NULL ? rtc_wrap->getCurrentTime() : 0;
-  bool saw_set = rtc_wrap != NULL && rtc_wrap->saw_set();
-  n.unix_s = mk_clock_rtc_counts(rtc_now, build_unix(), saw_set ? 1 : 0) ? rtc_now : 0;
+  bool trusted = rtc_wrap != NULL && rtc_wrap->trusted();
+  n.unix_s = mk_clock_rtc_counts(rtc_now, trusted ? 1 : 0) ? rtc_now : 0;
   return n;
 }
 
@@ -557,6 +548,7 @@ static MkSerialTap *find_tap(uint8_t transport, uint8_t client) {
 
 void mk_companion_set_rtc(MkRtc *rtc) {
   rtc_wrap = rtc;
+  if (rtc != NULL) rtc->watch();
 }
 
 // ---- Core output draining ----
