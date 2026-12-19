@@ -9,7 +9,14 @@
 
 static const mk_record_fs *fs;
 
-static uint8_t file_buf[MK_RECORD_MAX + MK_REC_OVERHEAD];
+// 4-byte aligned: on nRF52 the Wio's LittleFS reads of a 256-byte record or
+// more go straight to nrfx_qspi_read, which refuses an unaligned buffer.
+alignas(4) static uint8_t file_buf[MK_RECORD_MAX + MK_REC_OVERHEAD];
+static_assert(alignof(file_buf) >= 4, "record reads need 4-byte alignment");
+
+#ifdef MK_PLATFORM_HOST
+size_t mk_records_buf_align() { return alignof(file_buf); }
+#endif
 
 static void rec_path(const uint8_t key[MK_KEY_LEN], char slot, char *out, size_t cap) {
   char name[MK_REC_NAME_LEN + 1];

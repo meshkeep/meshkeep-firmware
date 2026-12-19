@@ -197,6 +197,11 @@ static bool fs_move_mk_aside() {
 #else
 #if defined(QSPIFLASH)
 #define MK_FS QSPIFlash
+// QSPI LittleFS reads of a 256-byte cache window go straight to
+// nrfx_qspi_read, which refuses an unaligned destination. Bounce every read
+// through this aligned buffer so no caller can trip it (spec #343).
+alignas(4) static uint8_t fs_bounce[256];
+static_assert(alignof(fs_bounce) >= 4, "QSPI reads need 4-byte alignment");
 #else
 #define MK_FS ExtraFS
 #endif
@@ -210,7 +215,21 @@ static bool fs_begin() {
 static bool fs_read(const char *path, uint8_t *buf, size_t cap, size_t *n) {
   File f = MK_FS.open(path, FILE_O_READ);
   if (!f) return false;
-  *n = f.read(buf, (uint16_t)cap);
+  size_t done = 0;
+#if defined(QSPIFLASH)
+  while (done < cap) {
+    size_t want = cap - done;
+    if (want > sizeof fs_bounce) want = sizeof fs_bounce;
+    int r = f.read(fs_bounce, (uint16_t)want);
+    if (r <= 0) break;
+    memcpy(buf + done, fs_bounce, (size_t)r);
+    done += (size_t)r;
+  }
+#else
+  int r = f.read(buf, (uint16_t)cap);
+  if (r > 0) done = (size_t)r;
+#endif
+  *n = done;
   bool whole = f.available() == 0;
   f.close();
   return whole;
@@ -247,9 +266,22 @@ static bool fs_seek_read(const char *path, uint32_t off, uint8_t *buf, size_t le
   File f = MK_FS.open(path, FILE_O_READ);
   if (!f) return false;
   bool ok = f.seek(off);
+  size_t done = 0;
+#if defined(QSPIFLASH)
+  while (ok && done < len) {
+    size_t want = len - done;
+    if (want > sizeof fs_bounce) want = sizeof fs_bounce;
+    int r = f.read(fs_bounce, (uint16_t)want);
+    if (r <= 0) break;
+    memcpy(buf + done, fs_bounce, (size_t)r);
+    done += (size_t)r;
+  }
+#else
   int r = ok ? f.read(buf, (uint16_t)len) : 0;
+  if (r > 0) done = (size_t)r;
+#endif
   f.close();
-  return ok && r == (int)len;
+  return ok && done == len;
 }
 template <typename F> static void fs_each(F fn) {
   File dir = MK_FS.open(MK_REC_DIR, FILE_O_READ);
@@ -639,9 +671,9 @@ static bool start_core(const uint8_t own_prefix[4]) {
   int32_t r = mk_init(MK_ABI_MAJOR, MK_ABI_MINOR, &plat, &core);
   if (r != MK_OK) {
     if (r == MK_ERR_ARG) {
-      // The likely cause on a companion: the budget is below the member
-      // worst case for MAX_MEMBER_CHANNELS (spec #343).
-      set_reason("core init refused (%ld): heap budget %lu too small for %u channel(s)", (long)r,
+      // mk_init also refuses other bad platform fields, so state the
+      // figures without naming the cause (spec #343).
+      set_reason("core init refused (%ld); heap budget %lu, channels %u", (long)r,
                  (unsigned long)heap_budget, (unsigned)MAX_MEMBER_CHANNELS);
     } else {
       set_reason("core init failed (%ld)", (long)r);
