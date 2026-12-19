@@ -10,13 +10,12 @@
 
 /* ---- Per-link tap (companion protocol, session) ----
  * One tap wraps one client connection (transport and client ID). A Meshkeep
- * frame is swallowed by the firmware; a stock frame passes to upstream. A
- * Meshkeep HELLO opens the link's session. A stock CMD_APP_START (1) or
- * CMD_DEVICE_QUERY (22) passes upstream, closes that link's session and
- * drops its held outgoing frame. A disconnect ends only that link's session
- * and drops its held frame. At most one outgoing frame is held per link, and
- * it goes out only when the link is connected, its session is open and the
- * link is not busy. */
+ * frame is swallowed by the firmware; a stock frame passes to upstream. An
+ * accepted Meshkeep HELLO opens the link's session. A stock CMD_APP_START
+ * (1) or CMD_DEVICE_QUERY (22) passes upstream, closes that link's session
+ * and drops its held outgoing frame. A disconnect ends only that link's
+ * session and drops its held frame. At most one outgoing frame is held per
+ * link, and it goes out only when the link is connected and not busy. */
 
 enum mk_tap_result {
   MK_TAP_SWALLOW = 0,  /* a Meshkeep frame: do not pass to upstream */
@@ -54,6 +53,7 @@ int mk_tap_connected(struct mk_tap *t, int now_connected);
 int mk_tap_hold(struct mk_tap *t, const uint8_t *frame, size_t len, uint8_t flags);
 
 /* Takes the held frame for this pass. Returns 1 and fills the frame, length
- * and flags only when not busy, connected, in an open session and a frame is
- * held; otherwise 0. At most one frame goes out per pass. */
+ * and flags only when not busy, connected and a frame is held; otherwise 0.
+ * Replies go out whether or not a session is open. At most one frame goes
+ * out per pass. */
 int mk_tap_take(struct mk_tap *t, int busy, uint8_t *frame, size_t cap, size_t *len, uint8_t *flags);

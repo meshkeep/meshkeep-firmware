@@ -6,9 +6,9 @@ Glue logic for the companion firmware that needs no Arduino or radio, so it runs
 
 `tap.h` and `tap.cpp` implement the per-link tap around one client connection as [companion protocol, session](https://github.com/meshkeep/meshkeep-spec/blob/main/docs/companion-protocol.md#session) requires. Each `mk_tap` carries the link's transport and client ID, whether a session is open, the last connected state, and at most one held outgoing frame.
 
-`mk_tap_route(frame, len, is_meshkeep)` returns `MK_TAP_SWALLOW` for a Meshkeep frame (a `HELLO` opens the link's session), `MK_TAP_PASS` for any other stock frame, or `MK_TAP_PASS_END` for a stock frame whose first byte is `CMD_APP_START` (1) or `CMD_DEVICE_QUERY` (22); that frame passes upstream, the link's session is closed and its held frame is dropped. `mk_tap_connected(now_connected)` records the link's connected state and returns 1 when a drop ends an open session, dropping its held frame. Neither touches another link.
+`mk_tap_route(frame, len, is_meshkeep)` returns `MK_TAP_SWALLOW` for a Meshkeep frame (an accepted `HELLO` opens the link's session), `MK_TAP_PASS` for any other stock frame, or `MK_TAP_PASS_END` for a stock frame whose first byte is `CMD_APP_START` (1) or `CMD_DEVICE_QUERY` (22); that frame passes upstream, the link's session is closed and its held frame is dropped. `mk_tap_connected(now_connected)` records the link's connected state and returns 1 when a drop ends an open session, dropping its held frame. Neither touches another link.
 
-`mk_tap_hold` holds one outgoing frame (bytes and `mk_proto_poll` flags) while the link is connected and nothing is held. `mk_tap_take(busy)` returns the held frame only when the link is connected, a session is open and the link is not busy, then clears it, so at most one frame goes out per pass.
+`mk_tap_hold` holds one outgoing frame (bytes and `mk_proto_poll` flags) while the link is connected and nothing is held. `mk_tap_take(busy)` returns the held frame only when the link is connected and not busy, then clears it, so at most one frame goes out per pass. Replies go out whether or not a session is open; the core only produces pushes while a session is open.
 
 ## Clock
 

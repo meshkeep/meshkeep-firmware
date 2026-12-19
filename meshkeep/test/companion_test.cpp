@@ -90,23 +90,70 @@ static void test_handshake_ends_only_that_link() {
     size_t n = 0;
     uint8_t flags = 0;
     CHECK(mk_tap_take(&a, 0, out, sizeof out, &n, &flags) == 0);
-
-    // A later push for the closed link is held but not sent until a new
-    // session opens on that link.
-    const uint8_t later_push[] = {0xD0, 0x01, 0x09, 0xAA};
-    CHECK(mk_tap_hold(&a, later_push, sizeof later_push, 0) == 1);
-    CHECK(mk_tap_take(&a, 0, out, sizeof out, &n, &flags) == 0);
+    // Nothing held before the handshake is delivered after it.
     open_session(&a);
-    CHECK(b.session_open == 1);
-    CHECK(mk_tap_take(&a, 0, out, sizeof out, &n, &flags) == 1);
-    CHECK(n == sizeof later_push && memcmp(out, later_push, n) == 0);
+    CHECK(mk_tap_take(&a, 0, out, sizeof out, &n, &flags) == 0);
     CHECK(a.held_len == 0);
+    CHECK(b.session_open == 1);
+
+    // An op before HELLO gets a NO_SESSION reply, which goes out with no
+    // session and frees the hold slot; a later HELLO gets its own reply.
+    const uint8_t status_op[] = {0xD0, 0x02, 0x07};
+    const uint8_t no_session[] = {0x50, 0x02, 0x07, 0x06};
+    CHECK(mk_tap_route(&a, cmds[i], lens[i], 0) == MK_TAP_PASS_END);
+    CHECK(mk_tap_route(&a, status_op, sizeof status_op, 1) == MK_TAP_SWALLOW);
+    CHECK(a.session_open == 0);
+    CHECK(mk_tap_hold(&a, no_session, sizeof no_session, 0) == 1);
+    CHECK(mk_tap_take(&a, 0, out, sizeof out, &n, &flags) == 1);
+    CHECK(n == sizeof no_session && memcmp(out, no_session, n) == 0);
+    CHECK(a.held_len == 0);
+
+    const uint8_t hello_reply[] = {0x50, 0x01, 0x07, 0x00};
+    CHECK(mk_tap_route(&a, HELLO, sizeof HELLO, 1) == MK_TAP_SWALLOW);
+    CHECK(a.session_open == 1);
+    CHECK(mk_tap_hold(&a, hello_reply, sizeof hello_reply, 0) == 1);
+    CHECK(mk_tap_take(&a, 0, out, sizeof out, &n, &flags) == 1);
+    CHECK(n == sizeof hello_reply && memcmp(out, hello_reply, n) == 0);
+    CHECK(b.session_open == 1);
 
     // Link B still sends its frame with its flags.
     CHECK(mk_tap_take(&b, 0, out, sizeof out, &n, &flags) == 1);
     CHECK(n == sizeof held_b && memcmp(out, held_b, n) == 0);
     CHECK(flags == MK_PROTO_WIPE);
   }
+}
+
+static void test_session_opens_only_on_accepted_hello() {
+  mk_tap t;
+  mk_tap_init(&t, MK_TRANSPORT_SERIAL, 0);
+  connect_link(&t);
+
+  // Malformed or non-HELLO Meshkeep frames are swallowed but do not open a
+  // session, matching proto::Server::hello's acceptance checks.
+  const uint8_t bad_magic[] = {0xD0, 0x01, 0x07, 'M', 'X', 1, 0x82, 173};
+  const uint8_t bad_version[] = {0xD0, 0x01, 0x07, 'M', 'K', 0, 0x82, 173};
+  const uint8_t bad_f_low[] = {0xD0, 0x01, 0x07, 'M', 'K', 1, 0x82, 63};
+  const uint8_t bad_f_high[] = {0xD0, 0x01, 0x07, 'M', 'K', 1, 0x82, 174};
+  const uint8_t short_hello[] = {0xD0, 0x01, 0x07, 'M', 'K', 1, 0x82};
+  uint8_t long_hello[MK_PROTO_FRAME_MAX + 1];
+  memcpy(long_hello, HELLO, sizeof HELLO);
+  memset(long_hello + sizeof HELLO, 0, sizeof long_hello - sizeof HELLO);
+  const uint8_t *bad[] = {bad_magic, bad_version, bad_f_low, bad_f_high, short_hello, long_hello, MK_OTHER};
+  const size_t bad_len[] = {sizeof bad_magic, sizeof bad_version, sizeof bad_f_low, sizeof bad_f_high,
+                            sizeof short_hello, sizeof long_hello, sizeof MK_OTHER};
+  for (size_t i = 0; i < sizeof bad / sizeof bad[0]; i++) {
+    CHECK(mk_tap_route(&t, bad[i], bad_len[i], 1) == MK_TAP_SWALLOW);
+    CHECK(t.session_open == 0);
+  }
+  // A disconnect after only rejected HELLOs ends nothing.
+  CHECK(mk_tap_connected(&t, 0) == 0);
+
+  connect_link(&t);
+  open_session(&t);
+  // A later rejected HELLO does not close an open session either.
+  CHECK(mk_tap_route(&t, bad_magic, sizeof bad_magic, 1) == MK_TAP_SWALLOW);
+  CHECK(t.session_open == 1);
+  CHECK(mk_tap_connected(&t, 0) == 1);
 }
 
 static void test_disconnect_ends_only_that_link() {
@@ -233,6 +280,7 @@ static void test_clock_forward() {
 int main() {
   test_route_per_link();
   test_handshake_ends_only_that_link();
+  test_session_opens_only_on_accepted_hello();
   test_disconnect_ends_only_that_link();
   test_hold_and_take();
   test_clock_rtc_counts();
