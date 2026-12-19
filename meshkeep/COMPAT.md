@@ -2,7 +2,7 @@
 
 Gates every firmware release ([ADR 0007](https://github.com/meshkeep/meshkeep-spec/blob/main/docs/adr/0007-firmware-fork-policy.md), [UPSTREAM.md](UPSTREAM.md) step 5, [RELEASE.md](RELEASE.md)). It shows that our depot build puts nothing different on air from a stock repeater, and that stock nodes carry and accept what it sends. The scenario is `mkhost bench compat` in [meshkeep-core](https://github.com/meshkeep/meshkeep-core) (`crates/meshkeep-host/src/bench/compat.rs`), run on the bench in [bench.md](https://github.com/meshkeep/meshkeep-spec/blob/main/docs/bench.md). The companion build has its own run with `--under-test companion` below (meshkeep-spec#74, S20).
 
-The release workflow reads this file for 40-character commit SHAs and accepts a tag on a recorded commit, or one that differs from it only in this file. Write a SHA only in the record below.
+The release workflow reads the `PASS` lines in the two record tables below. A tag passes a record when it is one of those commits or differs from one only in Markdown files or workflow files. Write a SHA only in a record table.
 
 ## Nodes
 

@@ -35,7 +35,7 @@ D9 puts the records and event journal under `/mk` on the board's filesystem, wit
 
 | Board | Filesystem used | Filesystem size | Upstream worst case | Free bytes upstream leaves | Record table (96 entries) | Journal (D9) | What is left |
 |---|---|---|---|---|---|---|---|
-| Heltec V3 | SPIFFS (8 MB table, 0xF0000) | 960.0 KiB (983,040 B) | 72.2 KiB (73,920 B) | 887.8 KiB (909,120 B) | 98.9 KiB (101,280 B) | 64.0 KiB (65,536 B) | 724.9 KiB (742,304 B) |
+| Heltec V3 | SPIFFS (default_8MB.csv, 0x670000, 0x180000) | 1,536.0 KiB (1,572,864 B) | 72.2 KiB (73,920 B) | 1,463.8 KiB (1,498,944 B) | 98.9 KiB (101,280 B) | 64.0 KiB (65,536 B) | 1,300.9 KiB (1,332,128 B) |
 | LilyGo T3-S3 | SPIFFS (4 MB table, 0xF0000) | 960.0 KiB (983,040 B) | 72.2 KiB (73,920 B) | 887.8 KiB (909,120 B) | 98.9 KiB (101,280 B) | 64.0 KiB (65,536 B) | 724.9 KiB (742,304 B) |
 | Wio Tracker L1 | QSPI LittleFS (2 MB chip) | 2,048.0 KiB (2,097,152 B) | 72.2 KiB (73,920 B) | 1,975.8 KiB (2,023,232 B) | 98.9 KiB (101,280 B) | 32.0 KiB (32,768 B) | 1,844.9 KiB (1,889,184 B) |
 | RAK4631 | ExtraFS (0xD4000, 0x19000) | 100.0 KiB (102,400 B) | 72.2 KiB (73,920 B) | 27.8 KiB (28,480 B) | 98.9 KiB (101,280 B) | 16.0 KiB (16,384 B) | -87.1 KiB (-89,184 B) |
@@ -47,7 +47,7 @@ Raw sizes: filesystem metadata (SPIFFS pages, LittleFS blocks and directory entr
 
 - **ESP32-S3.** The core adds about 237 KB to a probe image and the companion role about 305 KB. The T3-S3 does not fit upstream's `default.csv`: its BLE companion is 1192 KB of a 1280 KB slot, and 1430 KB with the probe core. On the Meshkeep 4 MB table (one 2.94 MB slot) the T3-S3 companion fits with 1509.0 KB free; the Heltec V3 companion has 1318.2 KB free (BLE) and 2295.0 KB (USB). Adding the web page budget (256 KB) and RaptorQ (about 164 KB on ESP32-S3 in the meshkeep-spec#34 spike, which includes HAL code) still leaves about 1 MB of the T3-S3 slot.
 - **nRF52840, repeater bases.** Both fit with room: 133 KB (RAK4631) and 296 KB (T1000-E) of flash free after the probe core.
-- **nRF52840, RAK4631 companion.** The probe image leaves 0.0 KB free, and the companion image does not fit the 696.0 KB application region on ExtraFS: the link overflows it by 57,152 bytes (55.8 KB; 751.8 KB needed). `mk_companion_RAK_4631_ble` is defined in `meshkeep/platformio.ini` but left out of the CI matrix rather than trimming anything. RaptorQ (about 140 KB of flash on thumbv7em in the #34 spike) does not fit either.
+- **nRF52840, RAK4631 companion.** The probe image leaves 0.0 KB free, and the companion image does not fit the 696.0 KB application region on ExtraFS: the link overflows it by 57,744 bytes (56.4 KB; 752.4 KB needed). `mk_companion_RAK_4631_ble` is defined in `meshkeep/platformio.ini` but left out of the CI matrix rather than trimming anything. RaptorQ (about 140 KB of flash on thumbv7em in the #34 spike) does not fit either.
 - **nRF52840, T1000-E companion.** 108.4 KB of flash free after the companion role, so it fits with room; its RAM would not be settled until the bench measures free heap with BLE active (K = 4 decode peaks at about 40 KB on a 32-bit host).
 - **nRF52840, Wio Tracker L1 companion.** The BLE image has 10.5 KB and the USB image 20.0 KB of flash free; it fits but needs watching before any addition.
 

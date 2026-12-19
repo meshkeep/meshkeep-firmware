@@ -48,10 +48,12 @@ jobs:
           fi
       # meshkeep/COMPAT.md records the commits the compatibility tests passed
       # on, in the depot section and the companion section. A tag passes a
-      # section when it is one of the PASS commits or differs from one only in
-      # COMPAT.md, Markdown files or this repository's workflows, none of which
-      # reach an image. Depot/stock images need the depot record; companion
-      # images need the companion record as well.
+      # section when its Result column is PASS for one of those commits, or
+      # differs from one only in COMPAT.md, Markdown files or this
+      # repository's workflows, none of which reach an image. Depot/stock
+      # images need the depot record; companion images need the companion
+      # record as well. Any tag ref that is not a dry run is gated, whichever
+      # event started the run.
       - name: Compatibility records
         id: compat
         env:
@@ -60,10 +62,17 @@ jobs:
         run: |
           section_shas() {
             awk -v heading="$1" '
+              function trim(s) { gsub(/^[ \t]+|[ \t]+$/, "", s); return s }
               $0 == heading { inside = 1; next }
               /^## / { inside = 0 }
-              inside && /PASS/ { print }
-            ' meshkeep/COMPAT.md | grep -oE '\b[0-9a-f]{40}\b' | sort -u || true
+              inside {
+                n = split($0, cols, "|")
+                if (n >= 7 && trim(cols[6]) == "PASS") {
+                  sha = trim(cols[2])
+                  if (sha ~ /^[0-9a-f]{40}$/) print sha
+                }
+              }
+            ' meshkeep/COMPAT.md | sort -u
           }
           matches_record() {
             rec="$1"
@@ -85,7 +94,12 @@ jobs:
           companion=$(find_match "## Companion record" || true)
           echo "depot compatibility record: ${depot:-none}"
           echo "companion compatibility record: ${companion:-none}"
-          if [ "$EVENT_NAME" = "push" ] && [ "${GITHUB_REF#refs/tags/}" != "$GITHUB_REF" ]; then
+          is_tag=0
+          case "$GITHUB_REF" in refs/tags/*) is_tag=1 ;; esac
+          dry_run=0
+          if [ "$EVENT_NAME" = "workflow_dispatch" ] && [ "$DRY_RUN" = "true" ]; then dry_run=1; fi
+          if [ "$is_tag" = 1 ] && [ "$dry_run" = 0 ]; then
+            # Tag push, or a manual non-dry run on a tag: enforce the records.
             if [ -z "$depot" ]; then
               echo "::error::no compatibility record in meshkeep/COMPAT.md matches this tag (only Markdown and workflow files may change since the tested commit)"
               exit 1
@@ -98,11 +112,14 @@ jobs:
               echo "companion gate: no passing companion record for this tag; companion images skipped"
               echo "companion=false" >> "$GITHUB_OUTPUT"
             fi
-          else
-            # Dry run off a tag: run the same record matching for the log,
-            # then build the whole release set for packaging.
+          elif [ "$dry_run" = 1 ]; then
+            # Dry run: run the same record matching for the log, then build
+            # the whole release set for packaging.
             echo "dry run gate: depot match ${depot:-none}, companion match ${companion:-none}; packaging companion images"
             echo "companion=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "::error::not on a tag and not a dry run"
+            exit 1
           fi
       - name: Companion image matrix
         id: matrix
