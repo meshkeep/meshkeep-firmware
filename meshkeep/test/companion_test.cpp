@@ -264,6 +264,28 @@ static void test_clock_rtc_counts() {
   CHECK(mk_clock_rtc_counts(1, 0, 0) == 1);
 }
 
+static void test_clock_sets_only_after_watch() {
+  // Spec #343: MeshCore's begin() moves the RTC to the newest contact's
+  // time plus one (here May 2024 on a Dec 2026 image). That set comes before
+  // the companion watches, so the RTC stays unset and unix_s stays 0.
+  const uint32_t build = 1797638400u;
+  const uint32_t contact = 1715825145u;
+  struct mk_clock_sets s;
+  memset(&s, 0, sizeof s);
+  mk_clock_sets_note(&s);
+  CHECK(s.saw_set == 0);
+  CHECK(mk_clock_rtc_counts(contact, build, s.saw_set) == 0);
+  // Once watching, a set (SET_CLOCK, the app's time, the CLI) counts.
+  mk_clock_sets_watch(&s);
+  CHECK(s.saw_set == 0);
+  mk_clock_sets_note(&s);
+  CHECK(s.saw_set == 1);
+  CHECK(mk_clock_rtc_counts(build - 1, build, s.saw_set) == 1);
+  // Watching again changes nothing.
+  mk_clock_sets_watch(&s);
+  CHECK(s.saw_set == 1);
+}
+
 static void test_panic_guard() {
   // Plain power cycles and USB resets are not panics: boot leaves the count
   // untouched and never trips it, however many short sessions there are.
@@ -464,6 +486,7 @@ int main() {
   test_disconnect_ends_only_that_link();
   test_hold_and_take();
   test_clock_rtc_counts();
+  test_clock_sets_only_after_watch();
   test_panic_guard();
   test_storage_fault_reply();
   test_journal_space();

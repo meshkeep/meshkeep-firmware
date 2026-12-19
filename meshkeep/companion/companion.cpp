@@ -557,6 +557,7 @@ static MkSerialTap *find_tap(uint8_t transport, uint8_t client) {
 
 void mk_companion_set_rtc(MkRtc *rtc) {
   rtc_wrap = rtc;
+  if (rtc != NULL) rtc->watch();
 }
 
 // ---- Core output draining ----
