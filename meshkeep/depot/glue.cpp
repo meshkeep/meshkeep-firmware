@@ -166,6 +166,10 @@ uint32_t mk_blocks_within(uint32_t block_size, uint32_t prog_size, uint32_t bloc
 /* ---- Transmit priorities ---- */
 
 uint8_t mk_tx_priority(uint8_t tx_class) {
+  /* Member packets go at the priority upstream's Mesh::sendFlood gives a
+   * companion's own channel message (src/Mesh.cpp L651-661, pri = 1);
+   * depot classes keep 0xF0 plus their class. */
+  if (tx_class == MK_TX_MEMBER) return 1;
   return (uint8_t)(MK_TX_PRIORITY_BASE + (tx_class <= MK_TX_MEMBER ? tx_class : MK_TX_MEMBER));
 }
 

@@ -139,6 +139,8 @@ static void test_priorities() {
   CHECK(mk_tx_priority(MK_TX_ANNOUNCE) < mk_tx_priority(MK_TX_REPLAY));
   CHECK(mk_tx_priority(MK_TX_REPLAY) < mk_tx_priority(MK_TX_PUSH_SYMBOL));
   CHECK(mk_tx_priority(MK_TX_STATUS_OR_CHECK) > 63);  // after any forwarded flood (hop count)
+  CHECK(mk_tx_priority(MK_TX_MEMBER) == 1);           // upstream own channel message priority
+  CHECK(mk_tx_priority(MK_TX_MEMBER) < mk_tx_priority(MK_TX_STATUS_OR_CHECK));
   CHECK(mk_tx_priority(MK_TX_MEMBER) < 0xFF);         // the queue's search starts at 0xFF
 }
 
