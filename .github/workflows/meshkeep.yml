@@ -68,7 +68,9 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { base: RAK_4631_companion_radio_ble, env: mk_probe_RAK_4631_companion_radio_ble, rust: nrf52 }
+          # mk_probe_RAK_4631_companion_radio_ble is out: it had 0.0 KB of flash
+          # left, and the core's heap limits (spec #343) need about 1.5 KB more.
+          # Like mk_companion_RAK_4631_ble it is defined but not built (SIZES.md).
           - { base: RAK_4631_repeater, env: mk_probe_RAK_4631_repeater, rust: nrf52 }
           - { base: t1000e_companion_radio_ble, env: mk_probe_t1000e_companion_radio_ble, rust: nrf52 }
           - { base: t1000e_repeater, env: mk_probe_t1000e_repeater, rust: nrf52 }
