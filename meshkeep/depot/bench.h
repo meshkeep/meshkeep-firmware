@@ -5,7 +5,7 @@
 #pragma once
 
 #if defined(MESHKEEP_BENCH) && defined(MESHKEEP_RELEASE)
-#error "bench images are never released: drop MESHKEEP_RELEASE or use a mk_depot_ env"
+#error "bench images are never released: drop MESHKEEP_RELEASE or use a mk_depot_ or mk_companion_ env"
 #endif
 
 #if defined(MESHKEEP_BENCH)
@@ -41,6 +41,18 @@ template <class P> void mk_bench_force(P &p) {
   p.disable_fwd = 0;  // repeat on: relays and traces run, as on a real depot
   p.advert_interval = 0;
   p.flood_advert_interval = 0;
+}
+
+// The companion NodePrefs has the radio and location settings and the
+// repeat switch under `repeat`, and no periodic advert timers.
+template <class P> void mk_bench_force_companion(P &p) {
+  p.freq = LORA_FREQ;
+  p.bw = LORA_BW;
+  p.sf = LORA_SF;
+  p.cr = LORA_CR;
+  p.tx_power_dbm = LORA_TX_POWER;
+  p.advert_loc_policy = 0;  // ADVERT_LOC_NONE
+  p.setRepeatEn(true);       // repeat on, as the bench repeater and depot
 }
 
 // CLI lines a bench image refuses, on serial and over remote admin: they move
