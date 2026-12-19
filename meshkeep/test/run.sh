@@ -2,6 +2,7 @@
 # Host tests of the depot glue, the shared platform and record code, the bench settings, the WiFi logic and the /mk WebSocket rules. From the repository root: meshkeep/test/run.sh
 set -e
 out=$(mktemp -d)
+python3 meshkeep/build/check_entropy.py
 c++ -std=c++11 -Wall -Wextra -Werror -I meshkeep/depot -I meshkeep/core/crates/meshkeep-ffi/include \
   meshkeep/depot/glue.cpp meshkeep/test/glue_test.cpp -o "$out/glue_test"
 "$out/glue_test"

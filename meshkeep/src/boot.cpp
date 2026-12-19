@@ -6,6 +6,7 @@
 #include <Arduino.h>
 #include <stdlib.h>
 
+#include "entropy.h"
 #include "probe.h"
 
 #if !MESHKEEP_PROBE
@@ -60,7 +61,7 @@ extern "C" void MK_REAL_SETUP(void);
 // enabled only around the core's calls and draws, never for the whole run.
 static bool rf_running() {
 #if defined(BLE_PIN_CODE)
-  if (esp_bt_controller_get_status() != ESP_BT_CONTROLLER_STATUS_IDLE) return true;
+  if (esp_bt_controller_get_status() == ESP_BT_CONTROLLER_STATUS_ENABLED) return true;
 #endif
 #if defined(ENABLE_WIFI_INTERFACE)
   if (WiFi.getMode() != WIFI_MODE_NULL) return true;
@@ -81,6 +82,7 @@ static void entropy_release() {
   if (--entropy_holds != 0) return;
   if (entropy_forced) {
     bootloader_random_disable();
+    mk_restore_battery_adc();
     entropy_forced = false;
   }
 }

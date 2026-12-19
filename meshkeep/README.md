@@ -21,10 +21,10 @@ Each `mk_probe_` env is an upstream env plus the core and a boot probe (`meshkee
 
 The core's `random` hook must return cryptographic-quality bytes from its first call: node and depot keys, sender epochs, nonces and journal IDs come from it.
 
-- ESP32: `esp_fill_random`, which is true random only while WiFi or Bluetooth is running or the bootloader entropy source is on. The firmware calls `bootloader_random_enable()` before `mk_init` and brackets each core draw with it when neither radio is on, then `bootloader_random_disable()` after. The bootloader source uses the SAR ADC that battery sense reads, so it cannot stay on for the whole run; on repeater and depot envs, which never start WiFi or Bluetooth, the source is on for every core call and draw.
+- ESP32: `esp_fill_random`, which is true random only while WiFi or Bluetooth is running or the bootloader entropy source is on. The probe turns the bootloader source on before `mk_init`; every core draw on all envs brackets it with `bootloader_random_enable()` and `bootloader_random_disable()` when neither radio is running. After each disable the battery-sense ADC pin is reattached, because the source uses the SAR ADC that battery sense reads and IDF requires the source off before ADC use. A depot's WiFi access point is an RF entropy source while it runs.
 - nRF52: the SoftDevice's RNG (`sd_rand_application_vector_get`) while the SoftDevice is enabled, otherwise the `NRF_RNG` peripheral with bias correction (`RNG_CONFIG_DERCEN_Msk`).
 
-The boot probe and the depot use the same rule. The depot also leaves the bootloader source off while its WiFi access point is running.
+The probe and the depot share the ADC restore in `meshkeep/common/entropy.h`. A before/after battery reading on the Heltec V3 is still to be taken on the bench.
 
 ## Depot
 
