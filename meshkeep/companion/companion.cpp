@@ -197,11 +197,13 @@ static bool fs_move_mk_aside() {
 #else
 #if defined(QSPIFLASH)
 #define MK_FS QSPIFlash
-// QSPI LittleFS reads of a 256-byte cache window go straight to
-// nrfx_qspi_read, which refuses an unaligned destination. Bounce every read
-// through this aligned buffer so no caller can trip it (spec #343).
+// QSPI LittleFS reads and writes of a 256-byte cache window go straight to
+// nrfx_qspi_read or nrfx_qspi_write, which refuse an unaligned buffer. Bounce
+// every read and write through this aligned buffer so no caller can trip it
+// (spec #343: a 434-byte journal append from the core failed with "LFS WRITE
+// FAILED" and set the journal fault, which stops every transmit).
 alignas(4) static uint8_t fs_bounce[256];
-static_assert(alignof(fs_bounce) >= 4, "QSPI reads need 4-byte alignment");
+static_assert(alignof(fs_bounce) >= 4, "QSPI reads and writes need 4-byte alignment");
 #else
 #define MK_FS ExtraFS
 #endif
@@ -234,11 +236,27 @@ static bool fs_read(const char *path, uint8_t *buf, size_t cap, size_t *n) {
   f.close();
   return whole;
 }
+static size_t fs_file_write(File &f, const uint8_t *p, size_t n) {
+#if defined(QSPIFLASH)
+  size_t done = 0;
+  while (done < n) {
+    size_t chunk = n - done;
+    if (chunk > sizeof fs_bounce) chunk = sizeof fs_bounce;
+    memcpy(fs_bounce, p + done, chunk);
+    size_t w = f.write(fs_bounce, chunk);
+    done += w;
+    if (w != chunk) break;
+  }
+  return done;
+#else
+  return f.write(p, n);
+#endif
+}
 static bool fs_write(const char *path, const uint8_t *p, size_t n) {
   MK_FS.remove(path);  // FILE_O_WRITE appends
   File f = MK_FS.open(path, FILE_O_WRITE);
   if (!f) return false;
-  size_t w = f.write(p, n);
+  size_t w = fs_file_write(f, p, n);
   f.flush();
   f.close();
   return w == n;
@@ -246,7 +264,7 @@ static bool fs_write(const char *path, const uint8_t *p, size_t n) {
 static bool fs_append(const char *path, const uint8_t *p, size_t n) {
   File f = MK_FS.open(path, FILE_O_WRITE);  // seeks to the end on open
   if (!f) return false;
-  size_t w = f.write(p, n);
+  size_t w = fs_file_write(f, p, n);
   f.flush();
   f.close();
   return w == n;
