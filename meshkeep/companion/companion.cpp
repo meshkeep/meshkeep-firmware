@@ -60,7 +60,14 @@ static const uint32_t JOURNAL_BYTES = 16 * 1024;
 #endif
 #endif
 
+// Member channels: 2 on ESP32. The nRF52840 boards have about 31 KB of heap
+// budget, one channel's worst case under the core's small profile, so they
+// hold 1; mk_init refuses a member role the budget cannot hold (spec #343).
+#if defined(ESP32)
 static const uint8_t MAX_MEMBER_CHANNELS = 2;
+#else
+static const uint8_t MAX_MEMBER_CHANNELS = 1;
+#endif
 
 static mk_core *core;
 static bool running;
@@ -190,6 +197,11 @@ static bool fs_move_mk_aside() {
 #else
 #if defined(QSPIFLASH)
 #define MK_FS QSPIFlash
+// QSPI LittleFS reads of a 256-byte cache window go straight to
+// nrfx_qspi_read, which refuses an unaligned destination. Bounce every read
+// through this aligned buffer so no caller can trip it (spec #343).
+alignas(4) static uint8_t fs_bounce[256];
+static_assert(alignof(fs_bounce) >= 4, "QSPI reads need 4-byte alignment");
 #else
 #define MK_FS ExtraFS
 #endif
@@ -203,7 +215,21 @@ static bool fs_begin() {
 static bool fs_read(const char *path, uint8_t *buf, size_t cap, size_t *n) {
   File f = MK_FS.open(path, FILE_O_READ);
   if (!f) return false;
-  *n = f.read(buf, (uint16_t)cap);
+  size_t done = 0;
+#if defined(QSPIFLASH)
+  while (done < cap) {
+    size_t want = cap - done;
+    if (want > sizeof fs_bounce) want = sizeof fs_bounce;
+    int r = f.read(fs_bounce, (uint16_t)want);
+    if (r <= 0) break;
+    memcpy(buf + done, fs_bounce, (size_t)r);
+    done += (size_t)r;
+  }
+#else
+  int r = f.read(buf, (uint16_t)cap);
+  if (r > 0) done = (size_t)r;
+#endif
+  *n = done;
   bool whole = f.available() == 0;
   f.close();
   return whole;
@@ -240,9 +266,22 @@ static bool fs_seek_read(const char *path, uint32_t off, uint8_t *buf, size_t le
   File f = MK_FS.open(path, FILE_O_READ);
   if (!f) return false;
   bool ok = f.seek(off);
+  size_t done = 0;
+#if defined(QSPIFLASH)
+  while (ok && done < len) {
+    size_t want = len - done;
+    if (want > sizeof fs_bounce) want = sizeof fs_bounce;
+    int r = f.read(fs_bounce, (uint16_t)want);
+    if (r <= 0) break;
+    memcpy(buf + done, fs_bounce, (size_t)r);
+    done += (size_t)r;
+  }
+#else
   int r = ok ? f.read(buf, (uint16_t)len) : 0;
+  if (r > 0) done = (size_t)r;
+#endif
   f.close();
-  return ok && r == (int)len;
+  return ok && done == len;
 }
 template <typename F> static void fs_each(F fn) {
   File dir = MK_FS.open(MK_REC_DIR, FILE_O_READ);
@@ -410,13 +449,13 @@ static int32_t journal_len(void *, uint8_t file) {
   if (file > 1) return -1;
   return fs_size(journal_path(file));
 }
-// One window of a journal file, so the core's small reads cost one file
-// open per window rather than several per event (jcache.h, spec #343).
+// One window of a journal file on ESP32, so the core's small reads cost one
+// SPIFFS open per window rather than several per event (jcache.h, spec
+// #343). Not on nRF52: through it the Wio Tracker L1 returned no events for a
+// READ_EVENTS cursor past the first few, while direct reads work, and its
+// LittleFS start was never the slow one.
 #if defined(ESP32)
 static uint8_t jcache_buf[2048];
-#else
-static uint8_t jcache_buf[512];
-#endif
 static mk_jcache jcache = {jcache_buf, sizeof jcache_buf, -1, 0, 0};
 
 static bool jcache_fill(void *, uint8_t file, uint32_t off, uint8_t *buf, uint32_t want) {
@@ -429,14 +468,24 @@ static int32_t journal_read(void *, uint8_t file, uint32_t off, uint8_t *buf, si
   if (file > 1) return -1;
   return mk_jcache_read(&jcache, file, off, buf, len, jcache_size, jcache_fill, NULL);
 }
+static void journal_changed(uint8_t file) {
+  mk_jcache_drop(&jcache, file);
+}
+#else
+static int32_t journal_read(void *, uint8_t file, uint32_t off, uint8_t *buf, size_t len) {
+  if (file > 1) return -1;
+  return fs_seek_read(journal_path(file), off, buf, len) ? 0 : -1;
+}
+static void journal_changed(uint8_t) {}
+#endif
 static int32_t journal_append(void *, uint8_t file, const uint8_t *buf, size_t len) {
   if (file > 1) return -1;
-  mk_jcache_drop(&jcache, file);
+  journal_changed(file);
   return fs_append(journal_path(file), buf, len) ? 0 : -1;
 }
 static int32_t journal_reset(void *, uint8_t file) {
   if (file > 1) return -1;
-  mk_jcache_drop(&jcache, file);
+  journal_changed(file);
   return fs_remove(journal_path(file)) ? 0 : -1;
 }
 
@@ -621,7 +670,14 @@ static bool start_core(const uint8_t own_prefix[4]) {
   mk_platform_entropy_begin();
   int32_t r = mk_init(MK_ABI_MAJOR, MK_ABI_MINOR, &plat, &core);
   if (r != MK_OK) {
-    set_reason("core init failed (%ld)", (long)r);
+    if (r == MK_ERR_ARG) {
+      // mk_init also refuses other bad platform fields, so state the
+      // figures without naming the cause (spec #343).
+      set_reason("core init refused (%ld); heap budget %lu, channels %u", (long)r,
+                 (unsigned long)heap_budget, (unsigned)MAX_MEMBER_CHANNELS);
+    } else {
+      set_reason("core init failed (%ld)", (long)r);
+    }
     core = NULL;
     mk_platform_entropy_end();
     return false;

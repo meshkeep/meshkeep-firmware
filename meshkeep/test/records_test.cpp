@@ -20,10 +20,12 @@ static int failures;
 
 static std::map<std::string, std::vector<uint8_t> > files;
 static bool begin_ok = true;
+static bool saw_bad_read_align = false;
 
 static bool fake_begin(void *) { return begin_ok; }
 
 static bool fake_read(void *, const char *path, uint8_t *buf, size_t cap, size_t *n) {
+  if ((reinterpret_cast<uintptr_t>(buf) & 3u) != 0) saw_bad_read_align = true;
   std::map<std::string, std::vector<uint8_t> >::const_iterator it = files.find(path);
   if (it == files.end()) return false;
   size_t len = it->second.size();
@@ -259,6 +261,34 @@ static void test_full_and_unreadable() {
   CHECK(mk_records_get(key, &v, &len) == -1);
 }
 
+static void test_record_read_buffer_aligned() {
+  // nRF52 LittleFS reads of 256 bytes or more go straight to QSPI DMA,
+  // which needs a 4-byte aligned destination (spec #343).
+  CHECK(mk_records_buf_align() >= 4);
+  reset_fs();
+  saw_bad_read_align = false;
+  uint8_t key[MK_KEY_LEN];
+  make_key(key, 1, 31);
+  std::vector<uint8_t> big(800, 0x5a);
+  CHECK(mk_records_put(key, &big[0], big.size()));
+  const uint8_t *v = NULL;
+  size_t len = 0;
+  CHECK(mk_records_get(key, &v, &len) == 1);
+  CHECK(len == big.size() && memcmp(v, &big[0], len) == 0);
+  mk_records_load();
+  struct each_ctx {
+    int n;
+  } ec = {0};
+  mk_records_each(
+      [](void *ctx, const uint8_t[MK_KEY_LEN], const uint8_t *, size_t) -> bool {
+        ((each_ctx *)ctx)->n++;
+        return true;
+      },
+      &ec);
+  CHECK(ec.n == 1);
+  CHECK(!saw_bad_read_align);
+}
+
 static void test_begin_fail() {
   files.clear();
   begin_ok = false;
@@ -271,6 +301,7 @@ int main() {
   test_load();
   test_each_and_wipe();
   test_full_and_unreadable();
+  test_record_read_buffer_aligned();
   test_begin_fail();
   if (failures) {
     printf("%d failed\n", failures);

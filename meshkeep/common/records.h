@@ -42,3 +42,8 @@ void mk_records_each(bool (*fn)(void *ctx, const uint8_t key[MK_KEY_LEN], const 
 // Deletes the records whose class matches and any stray files of those
 // classes. True if every deletion succeeded.
 bool mk_records_wipe(bool (*match_class)(uint8_t cls));
+
+#ifdef MK_PLATFORM_HOST
+// Host test hook: alignment of the module's record buffer.
+size_t mk_records_buf_align();
+#endif
