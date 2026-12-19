@@ -114,3 +114,4 @@ One line per companion run on layouts C and D. Only a `PASS` line releases compa
 
 | Tested commit | Date | meshkeep-core commit | Stock | Result | Evidence |
 |---|---|---|---|---|---|
+| 542d3f26b1a79212d2a460cbbc33daa3e88fdc82 | 2026-12-19 | `35f1c17` | stock `a2921870` | PASS (layouts C and D) | [2026-12-19-s20-compat](https://github.com/meshkeep/meshkeep-spec/tree/s20-compat-evidence/docs/bench-results/2026-12-19-s20-compat) |
