@@ -412,8 +412,8 @@ static bool start_core(const uint8_t own_prefix[4]) {
 }
 
 void mk_depot_begin(const uint8_t own_prefix[4]) {
-  // Entropy before the core draws its first key (meshkeep-spec#228);
-  // mk_platform_random also turns it on around every later draw.
+  // Entropy before mk_init (meshkeep-spec#228). The first draw's own bracket
+  // turns it off again; mk_platform_random re-enables it around every draw.
   mk_platform_entropy_begin();
   mk_heap_init(&heap_fig);
   running = start_core(own_prefix);

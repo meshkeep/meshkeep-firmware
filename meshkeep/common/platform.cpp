@@ -1,5 +1,6 @@
 // See platform.h.
 #include "platform.h"
+#include "entropy.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -110,7 +111,10 @@ void mk_platform_random(void *, uint8_t *p, size_t n) {
   bool rf = mkw_rf_on();
   if (!rf) bootloader_random_enable();
   esp_fill_random(p, n);
-  if (!rf) bootloader_random_disable();
+  if (!rf) {
+    bootloader_random_disable();
+    mk_restore_battery_adc();
+  }
 #else
   uint8_t sd = 0;
   sd_softdevice_is_enabled(&sd);
@@ -162,8 +166,8 @@ void mk_platform_panic(void *, const char *msg, size_t len) {
 
 void mk_platform_entropy_begin() {
 #if defined(ESP32)
-  // Entropy before the core draws its first key (meshkeep-spec#228);
-  // mk_platform_random also turns it on around every later draw.
+  // Entropy before mk_init (meshkeep-spec#228). The first draw's own bracket
+  // turns it off again; mk_platform_random re-enables it around every draw.
   bootloader_random_enable();
 #endif
 }
@@ -171,6 +175,7 @@ void mk_platform_entropy_begin() {
 void mk_platform_entropy_end() {
 #if defined(ESP32)
   bootloader_random_disable();
+  mk_restore_battery_adc();
 #endif
 }
 

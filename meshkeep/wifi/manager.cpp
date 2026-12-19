@@ -3,6 +3,7 @@
 #if defined(ESP32)
 
 #include "manager.h"
+#include "entropy.h"
 
 #include <Arduino.h>
 #include <Preferences.h>
@@ -69,7 +70,10 @@ static void trng(void *, uint8_t *p, size_t n) {
   bool rf = mkw_rf_on();
   if (!rf) bootloader_random_enable();
   esp_fill_random(p, n);
-  if (!rf) bootloader_random_disable();
+  if (!rf) {
+    bootloader_random_disable();
+    mk_restore_battery_adc();
+  }
 }
 
 static bool save_pwd(const char *p) {

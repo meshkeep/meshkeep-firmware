@@ -6,6 +6,7 @@
 #include <Arduino.h>
 #include <stdlib.h>
 
+#include "entropy.h"
 #include "probe.h"
 
 #if !MESHKEEP_PROBE
@@ -13,8 +14,15 @@
 #endif
 
 #if defined(ESP32)
+#include <bootloader_random.h>
 #include <esp_heap_caps.h>
 #include <esp_system.h>
+#if defined(BLE_PIN_CODE)
+#include <esp_bt.h>
+#endif
+#if defined(ENABLE_WIFI_INTERFACE)
+#include <WiFi.h>
+#endif
 #elif defined(NRF52_PLATFORM)
 #include <nrf.h>
 #include <nrf_sdm.h>
@@ -46,9 +54,45 @@ static const size_t HEAP_RESERVE = 16 * 1024;
 
 extern "C" void MK_REAL_SETUP(void);
 
+#if defined(ESP32)
+// esp_fill_random is a true RNG only while WiFi or Bluetooth is running or
+// the bootloader entropy source is enabled (meshkeep-spec#228). The
+// bootloader source holds the SAR ADC that battery sense also uses, so it is
+// enabled only around the core's calls and draws, never for the whole run.
+static bool rf_running() {
+#if defined(BLE_PIN_CODE)
+  if (esp_bt_controller_get_status() == ESP_BT_CONTROLLER_STATUS_ENABLED) return true;
+#endif
+#if defined(ENABLE_WIFI_INTERFACE)
+  if (WiFi.getMode() != WIFI_MODE_NULL) return true;
+#endif
+  return false;
+}
+
+static int entropy_holds;
+static bool entropy_forced;
+
+static void entropy_hold() {
+  if (entropy_holds++ != 0) return;
+  entropy_forced = !rf_running();
+  if (entropy_forced) bootloader_random_enable();
+}
+
+static void entropy_release() {
+  if (--entropy_holds != 0) return;
+  if (entropy_forced) {
+    bootloader_random_disable();
+    mk_restore_battery_adc();
+    entropy_forced = false;
+  }
+}
+#endif
+
 static void on_random(void *, uint8_t *p, size_t n) {
 #if defined(ESP32)
+  entropy_hold();
   esp_fill_random(p, n);
+  entropy_release();
 #else
   uint8_t sd = 0;
   sd_softdevice_is_enabled(&sd);
@@ -155,5 +199,11 @@ extern "C" void MK_WRAP_SETUP(void) {
   p.log = on_log;
   p.panic = on_panic;
   p.heap_budget = avail - HEAP_RESERVE;
+#if defined(ESP32)
+  entropy_hold();
+#endif
   mk_probe_run(&p, MESHKEEP_PROBE_DEPOT, (uint64_t)millis(), print_line);
+#if defined(ESP32)
+  entropy_release();
+#endif
 }
