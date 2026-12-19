@@ -417,13 +417,13 @@ static int32_t journal_len(void *, uint8_t file) {
   if (file > 1) return -1;
   return fs_size(journal_path(file));
 }
-// One window of a journal file, so the core's small reads cost one file
-// open per window rather than several per event (jcache.h, spec #343).
+// One window of a journal file on ESP32, so the core's small reads cost one
+// SPIFFS open per window rather than several per event (jcache.h, spec
+// #343). Not on nRF52: through it the Wio Tracker L1 returned no events for a
+// READ_EVENTS cursor past the first few, while direct reads work, and its
+// LittleFS start was never the slow one.
 #if defined(ESP32)
 static uint8_t jcache_buf[2048];
-#else
-static uint8_t jcache_buf[512];
-#endif
 static mk_jcache jcache = {jcache_buf, sizeof jcache_buf, -1, 0, 0};
 
 static bool jcache_fill(void *, uint8_t file, uint32_t off, uint8_t *buf, uint32_t want) {
@@ -436,14 +436,24 @@ static int32_t journal_read(void *, uint8_t file, uint32_t off, uint8_t *buf, si
   if (file > 1) return -1;
   return mk_jcache_read(&jcache, file, off, buf, len, jcache_size, jcache_fill, NULL);
 }
+static void journal_changed(uint8_t file) {
+  mk_jcache_drop(&jcache, file);
+}
+#else
+static int32_t journal_read(void *, uint8_t file, uint32_t off, uint8_t *buf, size_t len) {
+  if (file > 1) return -1;
+  return fs_seek_read(journal_path(file), off, buf, len) ? 0 : -1;
+}
+static void journal_changed(uint8_t) {}
+#endif
 static int32_t journal_append(void *, uint8_t file, const uint8_t *buf, size_t len) {
   if (file > 1) return -1;
-  mk_jcache_drop(&jcache, file);
+  journal_changed(file);
   return fs_append(journal_path(file), buf, len) ? 0 : -1;
 }
 static int32_t journal_reset(void *, uint8_t file) {
   if (file > 1) return -1;
-  mk_jcache_drop(&jcache, file);
+  journal_changed(file);
   return fs_remove(journal_path(file)) ? 0 : -1;
 }
 
