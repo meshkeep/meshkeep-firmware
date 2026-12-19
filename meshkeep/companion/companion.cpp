@@ -60,7 +60,14 @@ static const uint32_t JOURNAL_BYTES = 16 * 1024;
 #endif
 #endif
 
+// Member channels: 2 on ESP32. The nRF52840 boards have about 31 KB of heap
+// budget, one channel's worst case under the core's small profile, so they
+// hold 1; mk_init refuses a member role the budget cannot hold (spec #343).
+#if defined(ESP32)
 static const uint8_t MAX_MEMBER_CHANNELS = 2;
+#else
+static const uint8_t MAX_MEMBER_CHANNELS = 1;
+#endif
 
 static mk_core *core;
 static bool running;
@@ -621,7 +628,14 @@ static bool start_core(const uint8_t own_prefix[4]) {
   mk_platform_entropy_begin();
   int32_t r = mk_init(MK_ABI_MAJOR, MK_ABI_MINOR, &plat, &core);
   if (r != MK_OK) {
-    set_reason("core init failed (%ld)", (long)r);
+    if (r == MK_ERR_ARG) {
+      // The likely cause on a companion: the budget is below the member
+      // worst case for MAX_MEMBER_CHANNELS (spec #343).
+      set_reason("core init refused (%ld): heap budget %lu too small for %u channel(s)", (long)r,
+                 (unsigned long)heap_budget, (unsigned)MAX_MEMBER_CHANNELS);
+    } else {
+      set_reason("core init failed (%ld)", (long)r);
+    }
     core = NULL;
     mk_platform_entropy_end();
     return false;
