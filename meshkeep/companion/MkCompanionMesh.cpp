@@ -73,6 +73,6 @@ void MkCompanionMesh::begin() {
   mk_bench_force_companion(*getNodePrefs());
   radio_driver.setParams(LORA_FREQ, LORA_BW, LORA_SF, LORA_CR);
   radio_driver.setTxPower(LORA_TX_POWER);
-  Serial.println(mk_bench_banner);
+  Serial.println(mk_bench_banner_companion);
 }
 #endif

@@ -62,6 +62,7 @@ static char off_reason[96];
 static mk_heap heap_fig;
 static size_t heap_budget;
 static size_t fs_free_at_start;
+static uint32_t journal_existing_at_start;
 static uint32_t restored_count;
 static uint8_t out_buf[MK_RECORD_MAX];
 static mk_journal_ops journal_ops;
@@ -385,8 +386,17 @@ static bool start_core(const uint8_t own_prefix[4]) {
   }
   mk_records_load();
   fs_free_at_start = fs_free_bytes();
-  if (fs_free_at_start < JOURNAL_BYTES) {
-    set_reason("filesystem free %lu below journal %lu", (unsigned long)fs_free_at_start,
+  int32_t j0 = journal_len(NULL, 0);
+  int32_t j1 = journal_len(NULL, 1);
+  if (j0 < 0 || j1 < 0) {
+    set_reason("journal files unreadable");
+    return false;
+  }
+  journal_existing_at_start = (uint32_t)j0 + (uint32_t)j1;
+  if (!mk_companion_journal_space_ok((uint32_t)fs_free_at_start, (uint32_t)j0, (uint32_t)j1,
+                                     JOURNAL_BYTES)) {
+    set_reason("filesystem free %lu plus journal files %lu below journal %lu",
+               (unsigned long)fs_free_at_start, (unsigned long)journal_existing_at_start,
                (unsigned long)JOURNAL_BYTES);
     return false;
   }
@@ -470,9 +480,10 @@ void mk_companion_begin(const uint8_t own_prefix[4]) {
   Serial.printf("meshkeep: heap free %lu, largest %lu, reserve %lu, budget %lu\r\n",
                 (unsigned long)free_heap, (unsigned long)largest, (unsigned long)MESHKEEP_HEAP_RESERVE,
                 (unsigned long)heap_budget);
-  Serial.printf("meshkeep: records restored %lu of %d, journal %lu bytes, filesystem free %lu\r\n",
-                (unsigned long)restored_count, (int)MESHKEEP_RECORDS_MAX, (unsigned long)JOURNAL_BYTES,
-                (unsigned long)fs_free_at_start);
+  Serial.printf(
+      "meshkeep: records restored %lu of %d, journal %lu bytes, filesystem free %lu, journal files %lu\r\n",
+      (unsigned long)restored_count, (int)MESHKEEP_RECORDS_MAX, (unsigned long)JOURNAL_BYTES,
+      (unsigned long)fs_free_at_start, (unsigned long)journal_existing_at_start);
   Serial.printf("meshkeep: loop stack %lu bytes, %lu never used\r\n", (unsigned long)mk_loop_stack_size(),
                 (unsigned long)mk_loop_stack_free());
   Serial.println("meshkeep: companion on");
@@ -498,7 +509,10 @@ static void drain_proto() {
     return;
   }
   MkSerialTap *tap = find_tap(transport, client);
-  if (tap != NULL) mk_tap_hold(tap->state(), proto_frame, len, flags);
+  if (tap == NULL || !mk_tap_hold(tap->state(), proto_frame, len, flags)) {
+    Serial.printf("meshkeep: dropped a Meshkeep frame for transport %u client %u\r\n", (unsigned)transport,
+                  (unsigned)client);
+  }
 }
 
 void mk_companion_loop() {

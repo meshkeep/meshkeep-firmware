@@ -1,6 +1,7 @@
 // Meshkeep: companion image, a marked copy of examples/companion_radio/main.cpp (meshkeep/UPSTREAM.md).
 #include <Arduino.h>   // needed for PlatformIO
 #include <Mesh.h>
+// Meshkeep: MyMesh.h declares extern MyMesh the_mesh (the Heltec UITask binds to it); the rename below lets the global MkCompanionMesh the_mesh replace it. This relies on MkCompanionMesh deriving from MyMesh as its single base, so an extern MyMesh reference addresses the same object layout.
 #define the_mesh mk_upstream_the_mesh  // Meshkeep: renames MyMesh.h's extern MyMesh the_mesh for this include
 #include "MkCompanionMesh.h"  // Meshkeep: MyMesh plus the companion hooks
 #undef the_mesh  // Meshkeep: the global below is MkCompanionMesh the_mesh
@@ -203,8 +204,6 @@ void setup() {
   #error "need to define filesystem"
 #endif
 
-  mk_companion_set_rtc(&mk_rtc);                 // Meshkeep: board RTC wrapper for the core wall clock
-  mk_companion_begin(the_mesh.self_id.pub_key);  // Meshkeep: core on, or off and a stock companion
 #ifdef BLE_PIN_CODE // 123456 by default
   if (the_mesh.getNodePrefs()->ble_pin == 0) {
 #ifdef DISPLAY_CLASS
@@ -345,6 +344,8 @@ void setup() {
 #endif
 #endif
 
+  mk_companion_set_rtc(&mk_rtc);                 // Meshkeep: board RTC wrapper for the core wall clock
+  mk_companion_begin(the_mesh.self_id.pub_key);  // Meshkeep: core on, or off and a stock companion, after interfaces and display so the heap measure includes them
   board.onBootComplete();
 }
 

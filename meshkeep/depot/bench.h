@@ -29,6 +29,9 @@
 static const char mk_bench_banner[] = "meshkeep: bench radio " MK_BENCH_STR(LORA_FREQ) " MHz, bw " MK_BENCH_STR(
   LORA_BW) ", sf " MK_BENCH_STR(LORA_SF) ", cr 4/" MK_BENCH_STR(LORA_CR) ", tx " MK_BENCH_STR(
   LORA_TX_POWER) " dBm, repeat on, no adverts";
+static const char mk_bench_banner_companion[] = "meshkeep: bench radio " MK_BENCH_STR(LORA_FREQ) " MHz, bw " MK_BENCH_STR(
+  LORA_BW) ", sf " MK_BENCH_STR(LORA_SF) ", cr 4/" MK_BENCH_STR(LORA_CR) ", tx " MK_BENCH_STR(
+  LORA_TX_POWER) " dBm, repeat off, no adverts";
 
 // Overwrites the radio, repeat and advert prefs of a NodePrefs.
 template <class P> void mk_bench_force(P &p) {
@@ -44,7 +47,9 @@ template <class P> void mk_bench_force(P &p) {
 }
 
 // The companion NodePrefs has the radio and location settings and the
-// repeat switch under `repeat`, and no periodic advert timers.
+// repeat switch under `repeat`, and no periodic advert timers. A companion
+// bench image repeats off: a client companion does not repeat and upstream
+// refuses client repeat at the bench frequency.
 template <class P> void mk_bench_force_companion(P &p) {
   p.freq = LORA_FREQ;
   p.bw = LORA_BW;
@@ -52,7 +57,7 @@ template <class P> void mk_bench_force_companion(P &p) {
   p.cr = LORA_CR;
   p.tx_power_dbm = LORA_TX_POWER;
   p.advert_loc_policy = 0;  // ADVERT_LOC_NONE
-  p.setRepeatEn(true);       // repeat on, as the bench repeater and depot
+  p.setRepeatEn(false);      // repeat off for companion bench images
 }
 
 // CLI lines a bench image refuses, on serial and over remote admin: they move

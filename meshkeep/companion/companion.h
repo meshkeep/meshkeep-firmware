@@ -12,6 +12,15 @@
 class MkRtc;
 class MkSerialTap;
 
+// D9 free-space check: the journal files already on the filesystem hold
+// space the journal will reuse, so count their current sizes as available
+// beside the filesystem's free bytes. A full journal must not switch the
+// companion off.
+static inline bool mk_companion_journal_space_ok(uint32_t fs_free, uint32_t journal0, uint32_t journal1,
+                                                 uint32_t need) {
+  return (uint64_t)fs_free + journal0 + journal1 >= (uint64_t)need;
+}
+
 // Wiring before mk_companion_begin: the RTC wrapper for the core's clock
 // and the serial taps for mk_proto_poll's replies and pushes.
 void mk_companion_set_rtc(MkRtc *rtc);
