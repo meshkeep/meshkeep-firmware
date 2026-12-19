@@ -516,39 +516,12 @@ static void set_reason(const char *fmt, ...) {
   va_end(ap);
 }
 
-// The image build time in Unix seconds, from the compiler's date and time.
-static uint32_t build_unix() {
-  static uint32_t cached;
-  if (cached == 0) {
-    char mon[4] = {0};
-    int day = 1, year = 1970, hh = 0, mm = 0, ss = 0;
-    sscanf(__DATE__, "%3s %d %d", mon, &day, &year);
-    sscanf(__TIME__, "%d:%d:%d", &hh, &mm, &ss);
-    static const char months[] = "JanFebMarAprMayJunJulAugSepOctNovDec";
-    int month = 1;
-    for (int i = 0; i < 12; i++) {
-      if (strncmp(mon, months + i * 3, 3) == 0) {
-        month = i + 1;
-        break;
-      }
-    }
-    int y = year - (month <= 2 ? 1 : 0);
-    int era = (y >= 0 ? y : y - 399) / 400;
-    unsigned yoe = (unsigned)(y - era * 400);
-    unsigned doy = (153 * (unsigned)(month + (month > 2 ? -3 : 9)) + 2) / 5 + (unsigned)day - 1;
-    unsigned doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
-    long days = (long)era * 146097 + (long)doe - 719468;
-    cached = (uint32_t)(days * 86400L + hh * 3600 + mm * 60 + ss);
-  }
-  return cached;
-}
-
 static mk_now now_ms() {
   mk_now n;
   n.mono_ms = mk_platform_mono_ms();
   uint32_t rtc_now = rtc_wrap != NULL ? rtc_wrap->getCurrentTime() : 0;
-  bool saw_set = rtc_wrap != NULL && rtc_wrap->saw_set();
-  n.unix_s = mk_clock_rtc_counts(rtc_now, build_unix(), saw_set ? 1 : 0) ? rtc_now : 0;
+  bool trusted = rtc_wrap != NULL && rtc_wrap->trusted();
+  n.unix_s = mk_clock_rtc_counts(rtc_now, trusted ? 1 : 0) ? rtc_now : 0;
   return n;
 }
 
