@@ -113,6 +113,10 @@ print("loop stack %d bytes, core budget %d (margin %d)" % (stack, budget, MARGIN
 checks = ["mk_configure", "mk_start", "mk_rx", "mk_init"] if is_probe else ["mk_proto_rx", "mk_init"]
 cmd = [sys.executable, os.path.join(root, "meshkeep", "core", "tools", "stack-report.py"),
        "--arch", arch, "--objdump", objdump, "--top", "5"]
+# Depot images have no member role (max_member_channels 0): use the
+# depot-only graph so the core's member paths are not charged to them.
+if not is_probe:
+    cmd.append("--depot-only")
 for name in checks:
     cmd += ["--check", "%s:%d" % (name, budget)]
 cmd.append(lib)
