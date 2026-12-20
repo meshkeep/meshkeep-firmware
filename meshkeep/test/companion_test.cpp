@@ -455,6 +455,67 @@ static void test_journal_space() {
   CHECK(!mk_companion_journal_space_ok(0, 32768, 0, need));
 }
 
+struct journal_fake {
+  int32_t results[3];
+  int inits;
+  int wipes;
+  int32_t wipe_result;
+  int order[8];
+  int steps;
+};
+
+static int32_t jf_init(void *ctx) {
+  journal_fake *f = (journal_fake *)ctx;
+  f->order[f->steps++] = 'i';
+  return f->results[f->inits++];
+}
+
+static int32_t jf_wipe(void *ctx) {
+  journal_fake *f = (journal_fake *)ctx;
+  f->order[f->steps++] = 'w';
+  f->wipes++;
+  return f->wipe_result;
+}
+
+static int32_t journal_run(journal_fake *f, bool *wiped) {
+  return mk_companion_init_journal(jf_init, jf_wipe, f, wiped);
+}
+
+static void test_journal_init_fallback() {
+  bool wiped = true;
+
+  // A good open is not wiped and not repeated.
+  journal_fake ok = {{MK_OK, 0, 0}, 0, 0, 0, {0}, 0};
+  CHECK(journal_run(&ok, &wiped) == MK_OK && !wiped);
+  CHECK(ok.inits == 1 && ok.wipes == 0);
+
+  // -7 wipes the journal region once and opens again, in that order.
+  journal_fake bad = {{MK_ERR_STORAGE, MK_OK, 0}, 0, 0, 0, {0}, 0};
+  CHECK(MK_ERR_STORAGE == -7);
+  CHECK(journal_run(&bad, &wiped) == MK_OK && wiped);
+  CHECK(bad.inits == 2 && bad.wipes == 1);
+  CHECK(bad.steps == 3 && bad.order[0] == 'i' && bad.order[1] == 'w' && bad.order[2] == 'i');
+
+  // A second -7 is returned: one retry only.
+  journal_fake twice = {{MK_ERR_STORAGE, MK_ERR_STORAGE, MK_OK}, 0, 0, 0, {0}, 0};
+  CHECK(journal_run(&twice, &wiped) == MK_ERR_STORAGE && wiped);
+  CHECK(twice.inits == 2 && twice.wipes == 1);
+
+  // A wipe that fails leaves the first error and no second open.
+  journal_fake stuck = {{MK_ERR_STORAGE, MK_OK, 0}, 0, 0, -1, {0}, 0};
+  CHECK(journal_run(&stuck, &wiped) == MK_ERR_STORAGE && !wiped);
+  CHECK(stuck.inits == 1 && stuck.wipes == 1);
+
+  // Any other error is final and wipes nothing: a bad argument or a newer
+  // record version says nothing about the journal.
+  const int32_t others[] = {MK_ERR_ARG, MK_ERR_ABI, MK_ERR_STATE, MK_ERR_VERSION};
+  for (size_t i = 0; i < sizeof others / sizeof others[0]; i++) {
+    journal_fake o = {{others[i], MK_OK, 0}, 0, 0, 0, {0}, 0};
+    CHECK(journal_run(&o, &wiped) == others[i] && !wiped);
+    CHECK(o.inits == 1 && o.wipes == 0);
+  }
+}
+
 static void test_clock_forward() {
   const uint32_t rtc = 1790000100u;
   // SET_CLOCK earlier than the RTC, or equal: no change.
@@ -550,6 +611,7 @@ static void test_journal_read_cache() {
 }
 
 int main() {
+  test_journal_init_fallback();
   test_route_per_link();
   test_handshake_ends_only_that_link();
   test_session_opens_only_on_accepted_hello();

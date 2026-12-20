@@ -1,0 +1,14 @@
+# Meshkeep companion table for 8 MB ESP32-S3 boards (Heltec V3): upstream's
+# default_8MB.csv with the 64 KB "mkjournal" partition (the event journal,
+# companion/journal_flash.cpp) taken from the end of the second app slot.
+# The OTA slots stay and SPIFFS, which holds the records, keeps its offset
+# and size. Writing this table needs a full flash (the merged image); an
+# app-only update keeps the old table, which has no journal partition.
+# Name,     Type, SubType,  Offset,   Size
+nvs,        data, nvs,      0x9000,   0x5000
+otadata,    data, ota,      0xe000,   0x2000
+app0,       app,  ota_0,    0x10000,  0x330000
+app1,       app,  ota_1,    0x340000, 0x320000
+mkjournal,  data, 0x41,     0x660000, 0x10000
+spiffs,     data, spiffs,   0x670000, 0x180000
+coredump,   data, coredump, 0x7F0000, 0x10000

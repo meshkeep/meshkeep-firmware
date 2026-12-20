@@ -22,6 +22,8 @@ Every build sets `-DMESHKEEP_RELEASE=1` and labels the firmware `vX.Y.Z-upstream
 | `mk_companion_WioTrackerL1_ble`, `mk_companion_WioTrackerL1_usb` (nRF52) | `.uf2` and `.zip` |
 | `mk_depot_Heltec_v3`, `mk_depot_heltec_v4`, `mk_depot_LilyGo_T3S3_sx1262`, `mk_companion_Heltec_v3_ble`, `mk_companion_Heltec_v3_usb`, and the Heltec V3, Heltec V4, LilyGo T3S3 and T-Beam S3 Supreme `_companion_radio_ble` (ESP32-S3) | `-merged.bin` (bootloader, partitions and app, flash at offset 0) and `.bin` (app only, for updates), the merged image made by upstream's `merge-bin.py` |
 
+The ESP32 companion images use `meshkeep/partitions/companion-4mb.csv` and `companion-8mb.csv`, which add the `mkjournal` partition. A board must be flashed with the `-merged.bin` once to get the table; an app-only `.bin` update keeps the old table, and the companion then runs as a stock companion until the full image is flashed. Records are kept; the event journal starts again and the phone gets `GAP`.
+
 Probe and blocktest envs are test images and are never released. Stock repeaters and room servers are not shipped.
 
 The release also carries `NOTICE.txt` and the licence texts (upstream MeshCore MIT, Meshkeep core MIT, ESP-IDF Apache-2.0, arduino-esp32 LGPL-2.1; sources in `meshkeep/release/`), `THIRD-PARTY-NOTICES.txt` (full texts for the PlatformIO libraries and framework packages, collected by `meshkeep/build/notices.py` from each package's licence files at build time, plus the core's Rust crates from `cargo about` with `meshkeep/release/about.toml`) and `SHA256SUMS` over every file: `sha256sum -c SHA256SUMS`.

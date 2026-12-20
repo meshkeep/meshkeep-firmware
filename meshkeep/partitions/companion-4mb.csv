@@ -1,0 +1,12 @@
+# Meshkeep companion table for 4 MB ESP32-S3 boards (T3-S3): 4mb.csv with the
+# 64 KB "mkjournal" partition (the event journal, companion/journal_flash.cpp)
+# taken from the end of the app slot. SPIFFS, which holds the records, keeps
+# its offset and size. Writing this table needs a full flash (the merged
+# image); an app-only update keeps the old table, which has no journal
+# partition.
+# Name,     Type, SubType,  Offset,   Size
+nvs,        data, nvs,      0x9000,   0x5000
+app,        app,  factory,  0x10000,  0x2E0000
+mkjournal,  data, 0x41,     0x2F0000, 0x10000
+spiffs,     data, spiffs,   0x300000, 0xF0000
+coredump,   data, coredump, 0x3F0000, 0x10000
