@@ -1,6 +1,7 @@
 // The companion role on MeshCore's stock companion firmware: the core
-// member role, its keyed records and event journal on the companion's
-// filesystem, and the companion sub-protocol server (D7, D9, D10). All core
+// member role, its keyed records on the companion's filesystem, its event
+// journal on a raw flash partition (ESP32) or the filesystem (nRF52), and the
+// companion sub-protocol server (D7, D9, D10). All core
 // calls run in the loop task. Any start failure leaves the core off and the
 // image running as a stock companion.
 #include "companion.h"
@@ -14,7 +15,7 @@
 #include "MkSerialTap.h"
 #include "clock.h"
 #include "glue.h"
-#include "jcache.h"
+#include "journal_flash.h"
 #include "platform.h"
 #include "records.h"
 #include "stack.h"
@@ -41,12 +42,11 @@ extern CustomLFS ExtraFS;
 #error "a companion record table holds 96 entries (D9)"
 #endif
 
-// D9: 64 KB on ESP32-S3, 32 KB with QSPI flash, 16 KB on upstream's ExtraFS.
-#if defined(ESP32)
-static const uint32_t JOURNAL_BYTES = 64 * 1024;
-#elif defined(QSPIFLASH)
+// D9: 64 KB on ESP32-S3 (the "mkjournal" partition, set at start), 32 KB with
+// QSPI flash, 16 KB on upstream's ExtraFS.
+#if defined(QSPIFLASH)
 static const uint32_t JOURNAL_BYTES = 32 * 1024;
-#else
+#elif !defined(ESP32)
 static const uint32_t JOURNAL_BYTES = 16 * 1024;
 #endif
 
@@ -75,10 +75,20 @@ static char off_reason[96];
 static mk_heap heap_fig;
 static size_t heap_budget;
 static size_t fs_free_at_start;
+static uint32_t journal_bytes;
 static uint32_t journal_existing_at_start;
+#if defined(ESP32)
+static const char *const journal_files_label = "old journal bytes removed";
+#else
+static const char *const journal_files_label = "journal files";
+#endif
 static uint32_t restored_count;
 static uint8_t out_buf[MK_RECORD_MAX];
+#if defined(ESP32)
+static mk_journal_nor_ops journal_nor_ops;
+#else
 static mk_journal_ops journal_ops;
+#endif
 static mk_platform plat;
 static MkRtc *rtc_wrap;
 static uint64_t core_start_ms;
@@ -108,14 +118,6 @@ static bool fs_write(const char *path, const uint8_t *p, size_t n) {
   f.close();
   return w == n;
 }
-static bool fs_append(const char *path, const uint8_t *p, size_t n) {
-  fs::File f = SPIFFS.open(path, "a");
-  if (!f) return false;
-  size_t w = f.write(p, n);
-  f.flush();
-  f.close();
-  return w == n;
-}
 static bool fs_remove(const char *path) {
   return !SPIFFS.exists(path) || SPIFFS.remove(path);
 }
@@ -126,14 +128,6 @@ static int32_t fs_size(const char *path) {
   size_t s = f.size();
   f.close();
   return (int32_t)s;
-}
-static bool fs_seek_read(const char *path, uint32_t off, uint8_t *buf, size_t len) {
-  fs::File f = SPIFFS.open(path, "r");
-  if (!f) return false;
-  bool ok = f.seek(off);
-  size_t r = ok ? f.read(buf, len) : 0;
-  f.close();
-  return ok && r == len;
 }
 template <typename F> static void fs_each(F fn) {
   fs::File root = SPIFFS.open("/");
@@ -458,8 +452,32 @@ static void rfs_each(void *, void (*fn)(void *, const char *), void *fn_ctx) {
 }
 static const mk_record_fs rec_fs = {NULL, rfs_begin, rfs_read, rfs_write, rfs_remove, rfs_each};
 
-// ---- Journal files /mk/j0 and /mk/j1 ----
+// ---- Journal ----
 
+#if defined(ESP32)
+// A raw flash partition (journal_flash.cpp), run by the core as a ring of
+// erase blocks (ADR 0039). A 0.2.0 board kept it in SPIFFS files /mk/j0 and
+// /mk/j1: those are abandoned, and removed once the new journal has opened.
+static const char *legacy_journal_path(uint8_t file) {
+  return file == 0 ? "/mk/j0" : "/mk/j1";
+}
+static uint32_t remove_legacy_journal() {
+  uint32_t freed = 0;
+  for (uint8_t f = 0; f < 2; f++) {
+    int32_t n = fs_size(legacy_journal_path(f));
+    if (n > 0 && fs_remove(legacy_journal_path(f))) freed += (uint32_t)n;
+  }
+  return freed;
+}
+static int32_t journal_init(void *) {
+  return mk_init(MK_ABI_MAJOR, MK_ABI_MINOR, &plat, &core);
+}
+// A new journal over the partition, header first (mk_journal_nor_reset), so a
+// cut during the wipe never brings the old journal back with a lower next.
+static int32_t journal_wipe(void *) {
+  return mk_journal_nor_reset(MK_ABI_MAJOR, MK_ABI_MINOR, &plat) == MK_OK ? 0 : -1;
+}
+#else
 static const char *journal_path(uint8_t file) {
   return file == 0 ? "/mk/j0" : "/mk/j1";
 }
@@ -467,45 +485,19 @@ static int32_t journal_len(void *, uint8_t file) {
   if (file > 1) return -1;
   return fs_size(journal_path(file));
 }
-// One window of a journal file on ESP32, so the core's small reads cost one
-// SPIFFS open per window rather than several per event (jcache.h, spec
-// #343). Not on nRF52: through it the Wio Tracker L1 returned no events for a
-// READ_EVENTS cursor past the first few, while direct reads work, and its
-// LittleFS start was never the slow one.
-#if defined(ESP32)
-static uint8_t jcache_buf[2048];
-static mk_jcache jcache = {jcache_buf, sizeof jcache_buf, -1, 0, 0};
-
-static bool jcache_fill(void *, uint8_t file, uint32_t off, uint8_t *buf, uint32_t want) {
-  return fs_seek_read(journal_path(file), off, buf, want);
-}
-static int32_t jcache_size(void *, uint8_t file) {
-  return fs_size(journal_path(file));
-}
-static int32_t journal_read(void *, uint8_t file, uint32_t off, uint8_t *buf, size_t len) {
-  if (file > 1) return -1;
-  return mk_jcache_read(&jcache, file, off, buf, len, jcache_size, jcache_fill, NULL);
-}
-static void journal_changed(uint8_t file) {
-  mk_jcache_drop(&jcache, file);
-}
-#else
 static int32_t journal_read(void *, uint8_t file, uint32_t off, uint8_t *buf, size_t len) {
   if (file > 1) return -1;
   return fs_seek_read(journal_path(file), off, buf, len) ? 0 : -1;
 }
-static void journal_changed(uint8_t) {}
-#endif
 static int32_t journal_append(void *, uint8_t file, const uint8_t *buf, size_t len) {
   if (file > 1) return -1;
-  journal_changed(file);
   return fs_append(journal_path(file), buf, len) ? 0 : -1;
 }
 static int32_t journal_reset(void *, uint8_t file) {
   if (file > 1) return -1;
-  journal_changed(file);
   return fs_remove(journal_path(file)) ? 0 : -1;
 }
+#endif
 
 // ---- Time ----
 
@@ -622,6 +614,12 @@ static bool start_core(const uint8_t own_prefix[4]) {
   }
   if (!records_aside) mk_records_load();
   fs_free_at_start = fs_free_bytes();
+#if defined(ESP32)
+  memset(&journal_nor_ops, 0, sizeof journal_nor_ops);
+  if (!mk_journal_flash_open(&journal_nor_ops, off_reason, sizeof off_reason)) return false;
+  journal_bytes = mk_journal_flash_bytes();
+#else
+  journal_bytes = JOURNAL_BYTES;
   int32_t j0 = journal_len(NULL, 0);
   int32_t j1 = journal_len(NULL, 1);
   if (j0 < 0 || j1 < 0) {
@@ -630,19 +628,20 @@ static bool start_core(const uint8_t own_prefix[4]) {
   }
   journal_existing_at_start = (uint32_t)j0 + (uint32_t)j1;
   if (!mk_companion_journal_space_ok((uint32_t)fs_free_at_start, (uint32_t)j0, (uint32_t)j1,
-                                     JOURNAL_BYTES)) {
+                                     journal_bytes)) {
     set_reason("filesystem free %lu plus journal files %lu below journal %lu",
                (unsigned long)fs_free_at_start, (unsigned long)journal_existing_at_start,
-               (unsigned long)JOURNAL_BYTES);
+               (unsigned long)journal_bytes);
     return false;
   }
   memset(&journal_ops, 0, sizeof journal_ops);
   journal_ops.ctx = NULL;
-  journal_ops.size_bytes = JOURNAL_BYTES;
+  journal_ops.size_bytes = journal_bytes;
   journal_ops.len = journal_len;
   journal_ops.read = journal_read;
   journal_ops.append = journal_append;
   journal_ops.reset = journal_reset;
+#endif
 
   memset(&plat, 0, sizeof plat);
   plat.size = sizeof plat;
@@ -654,13 +653,39 @@ static bool start_core(const uint8_t own_prefix[4]) {
   plat.log = mk_platform_log;
   plat.panic = companion_panic;
   plat.max_member_channels = MAX_MEMBER_CHANNELS;
+#if defined(ESP32)
+  plat.journal_nor = &journal_nor_ops;
+#else
   plat.journal = &journal_ops;
+#endif
   memcpy(plat.own_prefix, own_prefix, 4);
   plat.features = 0;  // no ESP-NOW
 
   // ESP32 entropy source on before mk_init (meshkeep-spec#228).
   mk_platform_entropy_begin();
+#if defined(ESP32)
+  // The panic guard cleared the records, so the journal goes too: its events
+  // describe records that are gone (and a journal that panics the core must
+  // not survive the guard). The phone gets GAP.
+  if (records_aside) {
+    int32_t wr = mk_journal_nor_reset(MK_ABI_MAJOR, MK_ABI_MINOR, &plat);
+    if (wr != MK_OK) {
+      set_reason("journal could not be cleared (%ld)", (long)wr);
+      mk_platform_entropy_end();
+      return false;
+    }
+  }
+  // A journal that cannot be read is replaced, and only it: the records stay,
+  // the journal gets a new ID and the phone is answered GAP (ADR 0039).
+  bool journal_wiped = false;
+  int32_t r = mk_companion_init_journal(journal_init, journal_wipe, NULL, &journal_wiped);
+  if (journal_wiped) {
+    Serial.printf("meshkeep: journal unreadable, replaced (init %ld)%s\r\n", (long)r,
+                  r == MK_OK ? "; the phone gets GAP" : "");
+  }
+#else
   int32_t r = mk_init(MK_ABI_MAJOR, MK_ABI_MINOR, &plat, &core);
+#endif
   if (r != MK_OK) {
     if (r == MK_ERR_ARG) {
       // mk_init also refuses other bad platform fields, so state the
@@ -697,6 +722,11 @@ static bool start_core(const uint8_t own_prefix[4]) {
     return false;
   }
   restored_count = rc.count;
+#if defined(ESP32)
+  // The 0.2.0 SPIFFS journal is abandoned: the new journal has its own ID and
+  // the phone gets GAP once. Remove the old files to give the space back.
+  journal_existing_at_start = remove_legacy_journal();
+#endif
   core_start_ms = start_now.mono_ms;
   core_started = true;
   boot_counter_cleared = false;
@@ -732,9 +762,9 @@ void mk_companion_begin(const uint8_t own_prefix[4]) {
                 (unsigned long)free_heap, (unsigned long)largest, (unsigned long)MESHKEEP_HEAP_RESERVE,
                 (unsigned long)heap_budget);
   Serial.printf(
-      "meshkeep: records restored %lu of %d, journal %lu bytes, filesystem free %lu, journal files %lu\r\n",
-      (unsigned long)restored_count, (int)MESHKEEP_RECORDS_MAX, (unsigned long)JOURNAL_BYTES,
-      (unsigned long)fs_free_at_start, (unsigned long)journal_existing_at_start);
+      "meshkeep: records restored %lu of %d, journal %lu bytes, filesystem free %lu, %s %lu\r\n",
+      (unsigned long)restored_count, (int)MESHKEEP_RECORDS_MAX, (unsigned long)journal_bytes,
+      (unsigned long)fs_free_at_start, journal_files_label, (unsigned long)journal_existing_at_start);
   Serial.printf("meshkeep: loop stack %lu bytes, %lu never used\r\n", (unsigned long)mk_loop_stack_size(),
                 (unsigned long)mk_loop_stack_free());
   Serial.println("meshkeep: companion on");

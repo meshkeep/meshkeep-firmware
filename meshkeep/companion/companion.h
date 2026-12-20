@@ -21,6 +21,24 @@ static inline bool mk_companion_journal_space_ok(uint32_t fs_free, uint32_t jour
   return (uint64_t)fs_free + journal0 + journal1 >= (uint64_t)need;
 }
 
+// Journal open with its fallback (ADR 0039). `init` runs mk_init. A store
+// failure (MK_ERR_STORAGE) on a raw NOR journal means the journal region
+// could not be read, so `wipe` erases that region only and `init` runs once
+// more; the core then starts a new journal and the phone gets GAP. Records
+// and channels are kept. Any other result, and a failed wipe, is returned as
+// it is. `*wiped` says whether the region was wiped.
+typedef int32_t (*mk_companion_init_fn)(void *ctx);
+typedef int32_t (*mk_companion_wipe_fn)(void *ctx);
+static inline int32_t mk_companion_init_journal(mk_companion_init_fn init, mk_companion_wipe_fn wipe, void *ctx,
+                                                bool *wiped) {
+  *wiped = false;
+  int32_t r = init(ctx);
+  if (r != MK_ERR_STORAGE) return r;
+  if (wipe(ctx) != 0) return r;
+  *wiped = true;
+  return init(ctx);
+}
+
 // Panic loop guard (core interface, how the fork uses it): a boot counter
 // file under /mk counts panics before the core has run 10 minutes. A panic
 // hook stores the incremented count; a reset reason of panic or watchdog

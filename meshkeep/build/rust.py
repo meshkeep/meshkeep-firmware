@@ -18,7 +18,8 @@ Import("env")  # noqa: F821  (PlatformIO injects Import)
 
 # key: (target, rustup toolchain, rustc version it must report, extra cargo args)
 TARGETS = {
-    "nordicnrf52": ("thumbv7em-none-eabihf", "1.93.1", "1.93.1", []),
+    # No NOR journal on nRF52: its journal is files, and the app region has no room for the code.
+    "nordicnrf52": ("thumbv7em-none-eabihf", "1.93.1", "1.93.1", ["--no-default-features"]),
     "esp32s3": ("xtensa-esp32s3-none-elf", "esp", "1.93.0", ["-Zbuild-std=core,alloc"]),
 }
 
