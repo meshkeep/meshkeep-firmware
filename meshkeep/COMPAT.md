@@ -109,6 +109,7 @@ One line per run on a release candidate. A run passes only with the verdict `PAS
 | f4f6e4f4721c0c2958236ccccd4e4248f063dc88 | 2026-12-18 | `bd59c4f` | stock `a2921870` | PASS | [2026-12-18-compat/run2](https://github.com/meshkeep/meshkeep-spec/tree/main/docs/bench-results/2026-12-18-compat/run2) |
 | 542d3f26b1a79212d2a460cbbc33daa3e88fdc82 | 2026-12-19 | `35f1c17` | stock `a2921870` | PASS | [2026-12-19-depot-542d3f26](https://github.com/meshkeep/meshkeep-spec/tree/main/docs/bench-results/2026-12-19-depot-542d3f26) |
 | f34c39345f8499d13d3ff798841124e398356315 | 2026-12-20 | `6ee625d` | stock `a2921870` | PASS | [2026-12-20-release-gate-f34c3934](https://github.com/meshkeep/meshkeep-spec/tree/main/docs/bench-results/2026-12-20-release-gate-f34c3934) |
+| d48743921d41c279bfaa67fd4a1e2ca9033515cc | 2026-12-20 | `8b9bb6c` | stock `a2921870` | PASS | [2026-12-20-release-gate-d4874392](https://github.com/meshkeep/meshkeep-spec/tree/main/docs/bench-results/2026-12-20-release-gate-d4874392) |
 
 ## Companion record
 
@@ -118,3 +119,4 @@ One line per companion run on layouts C and D. Only a `PASS` line releases compa
 |---|---|---|---|---|---|
 | 542d3f26b1a79212d2a460cbbc33daa3e88fdc82 | 2026-12-19 | `35f1c17` | stock `a2921870` | PASS | [2026-12-19-s20-compat](https://github.com/meshkeep/meshkeep-spec/tree/main/docs/bench-results/2026-12-19-s20-compat) |
 | f34c39345f8499d13d3ff798841124e398356315 | 2026-12-20 | `6ee625d` | stock `a2921870` | PASS | [2026-12-20-release-gate-f34c3934](https://github.com/meshkeep/meshkeep-spec/tree/main/docs/bench-results/2026-12-20-release-gate-f34c3934) |
+| d48743921d41c279bfaa67fd4a1e2ca9033515cc | 2026-12-20 | `8b9bb6c` | stock `a2921870` | PASS | [2026-12-20-release-gate-d4874392](https://github.com/meshkeep/meshkeep-spec/tree/main/docs/bench-results/2026-12-20-release-gate-d4874392) |
