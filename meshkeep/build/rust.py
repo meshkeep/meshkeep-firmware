@@ -57,6 +57,29 @@ else:
     if len(reported) < 2 or reported[1].split("-")[0] != version:
         fail("toolchain %s is rustc %s, want %s" % (toolchain, " ".join(reported[1:2]), version))
 
+def core_git(*args):
+    try:
+        return subprocess.run(["git", "-C", core, *args], capture_output=True,
+                              text=True, check=True).stdout.strip()
+    except (OSError, subprocess.CalledProcessError):
+        return ""
+
+
+def is_git_hash(s):
+    return 7 <= len(s) <= 40 and all(c in "0123456789abcdefABCDEF" for c in s)
+
+
+# Pass the core version and commit explicitly. Without tags the describe output
+# is a bare hash, which the core now reports as 0.0.0; pass the full hash then.
+# CI fetches the submodule tags and sets both variables before the build.
+core_commit = os.environ.get("MESHKEEP_CORE_COMMIT") or core_git("rev-parse", "--short=12", "HEAD")
+core_version = os.environ.get("MESHKEEP_CORE_VERSION")
+if not core_version:
+    core_version = core_git("describe", "--tags", "--always", "--abbrev=12")
+    if not core_version or is_git_hash(core_version):
+        core_version = core_git("rev-parse", "HEAD") or core_version
+print("meshkeep: core %s (%s)" % (core_version, core_commit))
+
 # One target dir per Rust target, shared by every env that uses it.
 target_dir = os.path.join(env.subst("$PROJECT_BUILD_DIR"), "meshkeep-rust")  # noqa: F821
 cmd = [
@@ -69,6 +92,10 @@ cmd = [
 ] + extra
 print("meshkeep: " + " ".join(cmd))
 child_env = dict(os.environ, CARGO_TARGET_DIR=target_dir)
+if core_version:
+    child_env["MESHKEEP_CORE_VERSION"] = core_version
+if core_commit:
+    child_env["MESHKEEP_CORE_COMMIT"] = core_commit
 if subprocess.call(cmd, env=child_env) != 0:
     fail("cargo build of meshkeep-ffi failed")
 
