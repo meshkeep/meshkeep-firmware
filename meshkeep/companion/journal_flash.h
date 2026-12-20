@@ -20,9 +20,6 @@ bool mk_journal_flash_open(mk_journal_nor_ops *ops, char *why, size_t why_len);
 // Bytes in the partition, after a successful open.
 uint32_t mk_journal_flash_bytes(void);
 
-// Erases the whole partition and nothing else. 0 or negative.
-int32_t mk_journal_flash_wipe(void);
-
 #ifdef __cplusplus
 }
 #endif

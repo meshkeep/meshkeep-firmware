@@ -472,8 +472,10 @@ static uint32_t remove_legacy_journal() {
 static int32_t journal_init(void *) {
   return mk_init(MK_ABI_MAJOR, MK_ABI_MINOR, &plat, &core);
 }
+// A new journal over the partition, header first (mk_journal_nor_reset), so a
+// cut during the wipe never brings the old journal back with a lower next.
 static int32_t journal_wipe(void *) {
-  return mk_journal_flash_wipe();
+  return mk_journal_nor_reset(MK_ABI_MAJOR, MK_ABI_MINOR, &plat) == MK_OK ? 0 : -1;
 }
 #else
 static const char *journal_path(uint8_t file) {
@@ -662,12 +664,24 @@ static bool start_core(const uint8_t own_prefix[4]) {
   // ESP32 entropy source on before mk_init (meshkeep-spec#228).
   mk_platform_entropy_begin();
 #if defined(ESP32)
-  // A journal that cannot be read is wiped, and only it: the records stay,
+  // The panic guard cleared the records, so the journal goes too: its events
+  // describe records that are gone (and a journal that panics the core must
+  // not survive the guard). The phone gets GAP.
+  if (records_aside) {
+    int32_t wr = mk_journal_nor_reset(MK_ABI_MAJOR, MK_ABI_MINOR, &plat);
+    if (wr != MK_OK) {
+      set_reason("journal could not be cleared (%ld)", (long)wr);
+      mk_platform_entropy_end();
+      return false;
+    }
+  }
+  // A journal that cannot be read is replaced, and only it: the records stay,
   // the journal gets a new ID and the phone is answered GAP (ADR 0039).
   bool journal_wiped = false;
   int32_t r = mk_companion_init_journal(journal_init, journal_wipe, NULL, &journal_wiped);
   if (journal_wiped) {
-    Serial.printf("meshkeep: journal unreadable, wiped (init %ld); the phone gets GAP\r\n", (long)r);
+    Serial.printf("meshkeep: journal unreadable, replaced (init %ld)%s\r\n", (long)r,
+                  r == MK_OK ? "; the phone gets GAP" : "");
   }
 #else
   int32_t r = mk_init(MK_ABI_MAJOR, MK_ABI_MINOR, &plat, &core);
