@@ -7,6 +7,8 @@
 #if defined(ESP32)
 
 #include <esp_partition.h>
+#include <nvs.h>
+#include <nvs_flash.h>
 #include <stdio.h>
 
 #include "journal_flash.h"
@@ -30,6 +32,41 @@ static int32_t jf_sync(void *) {
   return 0;
 }
 
+// The "journal reset pending" flag (ABI 0.11): one NVS u8, outside the journal
+// partition and outside SPIFFS, so a single atomic key write survives a cut at
+// any point and the panic guard's move of /mk cannot take it. The core sets it
+// before a reset erases anything, clears it after the new header is synced, and
+// reruns the reset at boot while it is set. A failure is reported as -1, so the
+// core refuses to reset or open rather than guess.
+static const char *NVS_NS = "mkjournal";
+static const char *NVS_KEY = "reset";
+static nvs_handle_t nvs;
+static bool nvs_ready;
+
+static bool jf_nvs() {
+  if (nvs_ready) return true;
+  esp_err_t e = nvs_flash_init();  // a no-op once the Arduino core has done it
+  if (e != ESP_OK) return false;
+  if (nvs_open(NVS_NS, NVS_READWRITE, &nvs) != ESP_OK) return false;
+  nvs_ready = true;
+  return true;
+}
+
+static int32_t jf_reset_pending(void *) {
+  if (!jf_nvs()) return -1;
+  uint8_t v = 0;
+  esp_err_t e = nvs_get_u8(nvs, NVS_KEY, &v);
+  if (e == ESP_ERR_NVS_NOT_FOUND) return 0;
+  if (e != ESP_OK) return -1;
+  return v != 0 ? 1 : 0;
+}
+
+static int32_t jf_set_reset_pending(void *, uint8_t on) {
+  if (!jf_nvs()) return -1;
+  if (nvs_set_u8(nvs, NVS_KEY, on ? 1 : 0) != ESP_OK) return -1;
+  return nvs_commit(nvs) == ESP_OK ? 0 : -1;
+}
+
 bool mk_journal_flash_open(mk_journal_nor_ops *ops, char *why, size_t why_len) {
   part = esp_partition_find_first(ESP_PARTITION_TYPE_DATA, ESP_PARTITION_SUBTYPE_ANY, "mkjournal");
   if (part == NULL) {
@@ -50,6 +87,8 @@ bool mk_journal_flash_open(mk_journal_nor_ops *ops, char *why, size_t why_len) {
   ops->erase = jf_erase;
   ops->sync = jf_sync;
   ops->blank = NULL;  // NOR: the core reads and looks for 0xFF
+  ops->reset_pending = jf_reset_pending;
+  ops->set_reset_pending = jf_set_reset_pending;
   return true;
 }
 
