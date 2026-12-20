@@ -472,8 +472,9 @@ static uint32_t remove_legacy_journal() {
 static int32_t journal_init(void *) {
   return mk_init(MK_ABI_MAJOR, MK_ABI_MINOR, &plat, &core);
 }
-// A new journal over the partition, header first (mk_journal_nor_reset), so a
-// cut during the wipe never brings the old journal back with a lower next.
+// A new journal over the partition (mk_journal_nor_reset), under the NVS
+// reset-pending flag: a cut during the wipe is finished by the next mk_init
+// before it reads the journal, so the old journal never comes back.
 static int32_t journal_wipe(void *) {
   return mk_journal_nor_reset(MK_ABI_MAJOR, MK_ABI_MINOR, &plat) == MK_OK ? 0 : -1;
 }
