@@ -36,35 +36,40 @@ static int32_t jf_sync(void *) {
 // partition and outside SPIFFS, so a single atomic key write survives a cut at
 // any point and the panic guard's move of /mk cannot take it. The core sets it
 // before a reset erases anything, clears it after the new header is synced, and
-// reruns the reset at boot while it is set. A failure is reported as -1, so the
-// core refuses to reset or open rather than guess.
+// reruns the reset at boot while it is set. A failed read counts as set and a
+// failed set runs the reset without the flag; the core logs both.
 static const char *NVS_NS = "mkjournal";
 static const char *NVS_KEY = "reset";
-static nvs_handle_t nvs;
-static bool nvs_ready;
 
-static bool jf_nvs() {
-  if (nvs_ready) return true;
-  esp_err_t e = nvs_flash_init();  // a no-op once the Arduino core has done it
-  if (e != ESP_OK) return false;
-  if (nvs_open(NVS_NS, NVS_READWRITE, &nvs) != ESP_OK) return false;
-  nvs_ready = true;
-  return true;
+static bool jf_nvs_init() {
+  return nvs_flash_init() == ESP_OK;  // a no-op once the Arduino core has done it
 }
 
+// A read opens the namespace read-only and takes a missing namespace or key
+// as clear, so a full NVS (which cannot create the namespace) is not an error
+// until a write is needed.
 static int32_t jf_reset_pending(void *) {
-  if (!jf_nvs()) return -1;
+  if (!jf_nvs_init()) return -1;
+  nvs_handle_t h;
+  esp_err_t e = nvs_open(NVS_NS, NVS_READONLY, &h);
+  if (e == ESP_ERR_NVS_NOT_FOUND) return 0;
+  if (e != ESP_OK) return -1;
   uint8_t v = 0;
-  esp_err_t e = nvs_get_u8(nvs, NVS_KEY, &v);
+  e = nvs_get_u8(h, NVS_KEY, &v);
+  nvs_close(h);
   if (e == ESP_ERR_NVS_NOT_FOUND) return 0;
   if (e != ESP_OK) return -1;
   return v != 0 ? 1 : 0;
 }
 
 static int32_t jf_set_reset_pending(void *, uint8_t on) {
-  if (!jf_nvs()) return -1;
-  if (nvs_set_u8(nvs, NVS_KEY, on ? 1 : 0) != ESP_OK) return -1;
-  return nvs_commit(nvs) == ESP_OK ? 0 : -1;
+  if (!jf_nvs_init()) return -1;
+  nvs_handle_t h;
+  if (nvs_open(NVS_NS, NVS_READWRITE, &h) != ESP_OK) return -1;
+  esp_err_t e = nvs_set_u8(h, NVS_KEY, on ? 1 : 0);
+  if (e == ESP_OK) e = nvs_commit(h);
+  nvs_close(h);
+  return e == ESP_OK ? 0 : -1;
 }
 
 bool mk_journal_flash_open(mk_journal_nor_ops *ops, char *why, size_t why_len) {
