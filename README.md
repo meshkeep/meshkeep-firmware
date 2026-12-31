@@ -1,6 +1,8 @@
 # Meshkeep firmware (fork of MeshCore)
 
-Meshkeep adds guaranteed delivery to MeshCore private channels for event organisers. Guides for organisers and members: https://meshkeep.github.io/guides/. Design: https://github.com/meshkeep/meshkeep-spec.
+These images belong to the earlier MeshCore trials. The proposed local handover starts with stock companion radios and Linux hosts. It requires no custom repeater firmware.
+
+[Local handover design](https://meshkeep.github.io/how-it-works.html) · [Test results](https://meshkeep.github.io/status.html) · [Earlier trial guides](https://meshkeep.github.io/guides/)
 
 This is the Meshkeep fork of [MeshCore](https://github.com/meshcore-dev/MeshCore), a lightweight, portable C++ library for multi-hop packet routing over LoRa and other packet radios.
 
